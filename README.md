@@ -1,28 +1,33 @@
 # SmartAttend — Real-Time Smart QR & Biometric Attendance Platform
 
-> **Quick Access:** Live Demo • Project Report • Research Paper • Tech Stack • Architecture
+> **Quick Access:** [Live Showcase](https://rushikeshpatil03.github.io/Major-Project-Showcase/) • [Live Application](https://smartattend.app) • [Walkthrough Video](https://youtu.be/MfGXQ6VCg54) • [Project Report](./Project%20Report) • [Research Paper](https://drive.google.com/file/d/1km5R-ymdWRwbTcEPnHTCaTiA5yW3ny3A/view?usp=sharing)
 
 SmartAttend is a high-concurrency, zero-trust digital attendance management system built to eliminate proxy marking in higher education through time-rotating cryptographic QR codes, dual-step scan verification, client-side biometric liveness checking, GPS geofencing, and hardware device fingerprinting.
 
 ---
 
-## 🔗 Quick Links (Demo, Report & Documentation)
+## 🔗 Quick Links (Showcase, Demo, Report & Repositories)
 
 | Resource | Link / Location | Description |
 | :--- | :--- | :--- |
-| **Live Application / Demo** | [https://smartattend.app](https://smartattend.app) *(or replace with your Demo Video URL)* | Live deployed web app & PWA client |
+| **Live Project Showcase** | [rushikeshpatil03.github.io/Major-Project-Showcase](https://rushikeshpatil03.github.io/Major-Project-Showcase/) | Interactive project overview, presentation & media hub |
+| **Live Application Demo** | [smartattend.app](https://smartattend.app) | Live deployed web application & installable Student PWA |
+| **Project Walkthrough Video** | [Watch on YouTube](https://youtu.be/MfGXQ6VCg54) | End-to-end demonstration of Admin, Faculty & Student flows |
 | **Project Report** | [View Project Report Folder](./Project%20Report) | Complete Major Project Report documents |
-| **Research Paper (IEEE)** | [SmartAttend Spatial-Temporal Framework (PDF)](./SmartAttend%20A%20Spatial-Temporal%20Multi-Factor%20Verification%20Framework%20for%20Secure%20Attendance%20Management.pdf) | Published/submitted conference manuscript |
-| **System Architecture** | [Architecture Blueprint](./SMARTATTEND_ARCHITECTURE_BLUEPRINT.md) | Detailed backend, database & security design |
+| **Research Paper (IEEE)** | [View Paper on Google Drive](https://drive.google.com/file/d/1km5R-ymdWRwbTcEPnHTCaTiA5yW3ny3A/view?usp=sharing) | *SmartAttend: A Spatial-Temporal Multi-Factor Verification Framework for Secure Attendance Management* |
+| **Main Application Repo** | [github.com/RushikeshPatil03/smartattend](https://github.com/RushikeshPatil03/smartattend) | Full-stack React, Node.js, Supabase & Biometric source code |
+| **Showcase Source Repo** | [github.com/RushikeshPatil03/Major-Project-Showcase](https://github.com/RushikeshPatil03/Major-Project-Showcase) | Source code for the GitHub Pages project showcase website |
+| **System Architecture** | [Architecture Blueprint](./SMARTATTEND_ARCHITECTURE_BLUEPRINT.md) | Detailed backend, database & security architecture design |
 | **Master Documentation** | [Master Documentation](./SMART_ATTENDANCE_SYSTEM_MASTER_DOCUMENTATION.md) | Complete feature, API & setup reference |
 
 ---
 
-## 🎥 Project Demo
+## 🎥 Project Demo & Walkthrough
 
-* **Live Portal:** [https://smartattend.app](https://smartattend.app)
-* **Demo Video Walkthrough:** *(https://youtu.be/MfGXQ6VCg54?si=LPc-8QA96-pzmu-D)*
-* **Key Roles Included:**
+* **Interactive Project Showcase:** [https://rushikeshpatil03.github.io/Major-Project-Showcase/](https://rushikeshpatil03.github.io/Major-Project-Showcase/)
+* **Live Production Portal:** [https://smartattend.app](https://smartattend.app)
+* **Video Walkthrough:** [https://youtu.be/MfGXQ6VCg54](https://youtu.be/MfGXQ6VCg54)
+* **Key Portals Included:**
   * **Admin Portal:** Department, batch, subject, faculty & student provisioning + audit trails.
   * **Faculty Studio:** Dynamic 2–3s rotating QR projector screen, mobile GPS anchor relay, live WebSocket roster & CSV exports.
   * **Student PWA:** Installable mobile app with sequential QR scanner, TOTP fallback, liveness face check & attendance analytics.
@@ -39,7 +44,7 @@ SmartAttend is a high-concurrency, zero-trust digital attendance management syst
 | **Backend API** | Node.js (v20+), Express 4, JWT, `bcryptjs`, Helmet |
 | **Database & Realtime** | Supabase PostgreSQL, Supavisor Connection Pooler (Port 6543), Supabase Realtime (WebSockets) |
 | **Optional Face Microservice** | Python 3.10+, FastAPI, DeepFace (`FaceNet512`), Uvicorn |
-| **Deployment & Edge** | Cloudflare Pages (Frontend CDN), Render (Backend Compute) |
+| **Deployment & Edge** | Cloudflare Pages (Frontend CDN), Render (Backend Compute), GitHub Pages (Project Showcase) |
 
 ---
 
@@ -57,7 +62,7 @@ SmartAttend is a high-concurrency, zero-trust digital attendance management syst
 
 ```text
 smartattend/
-├── Project Report/          # Final project report files
+├── Project Report/          # Final Major Project Report files
 ├── src/                     # React + TypeScript frontend & PWA client
 ├── server/                  # Node.js Express REST API & cryptographic validation
 ├── face-service/            # Optional Python FastAPI FaceNet512 service
