@@ -141,6 +141,7 @@ smartattend/
 ### 1. Rushikesh Subhash Patil — Team Leader
 Dept. of CSE (Data Science)  
 Ballari Institute of Technology & Management (BITM), Ballari, India
+📧 [rushipatil7611@gmail.com](mailto:rushipatil7611@gmail.com)
 
 ### 2. Shivamani B
 Dept. of CSE (Data Science)  
