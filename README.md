@@ -134,13 +134,31 @@ smartattend/
 
 ---
 
-## 👨‍💻 Developed By
+---
 
-**Rushikesh Subhash Patil**
-CSE (Data Science) | Ballari Institute of Technology & Management (BITM)
+## 👨‍💻 Project Team
 
-**Project:** SmartAttend — A Spatial-Temporal Multi-Factor Verification Framework for Secure Attendance Management.
+### 1. Rushikesh Subhash Patil — Team Leader
+Dept. of CSE (Data Science)  
+Ballari Institute of Technology & Management (BITM), Ballari, India
 
-\<p align="center">
-&#x20; \<b>Building smarter, safer, and more reliable attendance systems.\</b>
-\</p>
+### 2. Shivamani B
+Dept. of CSE (Data Science)  
+Ballari Institute of Technology & Management (BITM), Ballari, India  
+📧 [shivamanishiva56@gmail.com](mailto:shivamanishiva56@gmail.com)
+
+### 3. Srirama Aravind
+Dept. of CSE (Data Science)  
+Ballari Institute of Technology & Management (BITM), Ballari, India  
+📧 [123sriramaravind123@gmail.com](mailto:123sriramaravind123@gmail.com)
+
+### 4. Pramod S G
+Dept. of CSE (Data Science)  
+Ballari Institute of Technology & Management (BITM), Ballari, India  
+📧 [pramupramod2360@gmail.com](mailto:pramupramod2360@gmail.com)
+
+---
+
+<p align="center">
+  <b>🚀 SmartAttend — Building Smarter, Safer & More Reliable Attendance Systems.</b>
+</p>
