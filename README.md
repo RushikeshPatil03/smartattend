@@ -1,12 +1,27 @@
+
 # 🚀 SmartAttend — Smart QR & Biometric Attendance Platform
 
-\<p align="center">
-&#x20; \<img src="[https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=22&pause=1000&color=00F2FE&center=true&vCenter=true&width=650&lines=Secure+Attendance.+Smarter+Verification.;Real-Time+QR+%7C+Face+Liveness+%7C+GPS;Built+to+Prevent+Proxy+Attendance](https://readme-typing-svg.demolab.com?font=Fira+Code\&weight=600\&size=22\&pause=1000\&color=00F2FE\&center=true\&vCenter=true\&width=650\&lines=Secure+Attendance.+Smarter+Verification.;Real-Time+QR+%7C+Face+Liveness+%7C+GPS;Built+to+Prevent+Proxy+Attendance)." alt="SmartAttend animated tagline" />
-\</p>
+<p align="center">
+  <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=22&pause=1000&color=00F2FE&center=true&vCenter=true&width=650&lines=Secure+Attendance.+Smarter+Verification.;Real-Time+QR+%7C+Face+Liveness+%7C+GPS;Built+to+Prevent+Proxy+Attendance." alt="SmartAttend animated tagline" />
+</p>
 
-\<p align="center">   \<a href="[https://smartattend.app](https://smartattend.app)">\<img src="[https://img.shields.io/badge/Live%20Application-00C7B7?style=for-the-badge&logo=googlechrome&logoColor=white](https://img.shields.io/badge/Live%20Application-00C7B7?style=for-the-badge\&logo=googlechrome\&logoColor=white)" />\</a>   \<a href="[https://rushikeshpatil03.github.io/Major-Project-Showcase/](https://rushikeshpatil03.github.io/Major-Project-Showcase/)">\<img src="[https://img.shields.io/badge/Project%20Showcase-4285F4?style=for-the-badge&logo=githubpages&logoColor=white](https://img.shields.io/badge/Project%20Showcase-4285F4?style=for-the-badge\&logo=githubpages\&logoColor=white)" />\</a>   \<a href="[https://youtu.be/MfGXQ6VCg54](https://youtu.be/MfGXQ6VCg54)">\<img src="[https://img.shields.io/badge/Project%20Overview-FF0000?style=for-the-badge&logo=youtube&logoColor=white](https://img.shields.io/badge/Project%20Overview-FF0000?style=for-the-badge\&logo=youtube\&logoColor=white)" />\</a> \</p>
-
-\<p align="center">   \<a href="[https://drive.google.com/file/d/1feuIV1rUEG0F75eoOChqkIezaUyPZ3_5/view?usp=sharing](https://drive.google.com/file/d/1feuIV1rUEG0F75eoOChqkIezaUyPZ3_5/view?usp=sharing)">\<img src="[https://img.shields.io/badge/Latest%20Project%20Demo-673AB7?style=for-the-badge&logo=googledrive&logoColor=white](https://img.shields.io/badge/Latest%20Project%20Demo-673AB7?style=for-the-badge\&logo=googledrive\&logoColor=white)" />\</a>   \<a href="[https://drive.google.com/file/d/1km5R-ymdWRwbTcEPnHTCaTiA5yW3ny3A/view?usp=sharing](https://drive.google.com/file/d/1km5R-ymdWRwbTcEPnHTCaTiA5yW3ny3A/view?usp=sharing)">\<img src="[https://img.shields.io/badge/Research%20Paper-00897B?style=for-the-badge&logo=googledocs&logoColor=white](https://img.shields.io/badge/Research%20Paper-00897B?style=for-the-badge\&logo=googledocs\&logoColor=white)" />\</a> \</p>
+<p align="center">
+  <a href="https://smartattend.app">
+    <img src="https://img.shields.io/badge/LIVE_APPLICATION-00C7B7?style=for-the-badge&logo=googlechrome&logoColor=white" />
+  </a>
+  <a href="https://rushikeshpatil03.github.io/Major-Project-Showcase/">
+    <img src="https://img.shields.io/badge/PROJECT_SHOWCASE-4285F4?style=for-the-badge&logo=githubpages&logoColor=white" />
+  </a>
+  <a href="https://drive.google.com/file/d/1feuIV1rUEG0F75eoOChqkIezaUyPZ3_5/view?usp=sharing">
+    <img src="https://img.shields.io/badge/LATEST_PROJECT_DEMO-673AB7?style=for-the-badge&logo=googledrive&logoColor=white" />
+  </a>
+  <a href="https://youtu.be/MfGXQ6VCg54">
+    <img src="https://img.shields.io/badge/PROJECT_OVERVIEW-FF0000?style=for-the-badge&logo=youtube&logoColor=white" />
+  </a>
+  <a href="https://drive.google.com/file/d/1km5R-ymdWRwbTcEPnHTCaTiA5yW3ny3A/view?usp=sharing">
+    <img src="https://img.shields.io/badge/RESEARCH_PAPER-00897B?style=for-the-badge&logo=googledocs&logoColor=white" />
+  </a>
+</p>
 
 ---
 
