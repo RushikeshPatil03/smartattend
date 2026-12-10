@@ -1,98 +1,131 @@
-# SmartAttend — Real-Time Smart QR & Biometric Attendance Platform
+# 🚀 SmartAttend — Smart QR & Biometric Attendance Platform
 
-> **Quick Access:** [Live Showcase](https://rushikeshpatil03.github.io/Major-Project-Showcase/) • [Live Application](https://smartattend.app) • [Walkthrough Video](https://youtu.be/MfGXQ6VCg54) • [Project Report](./Project%20Report) • [Research Paper](https://drive.google.com/file/d/1km5R-ymdWRwbTcEPnHTCaTiA5yW3ny3A/view?usp=sharing)
+\<p align="center">
+&#x20; \<img src="[https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=22&pause=1000&color=00F2FE&center=true&vCenter=true&width=650&lines=Secure+Attendance.+Smarter+Verification.;Real-Time+QR+%7C+Face+Liveness+%7C+GPS;Built+to+Prevent+Proxy+Attendance](https://readme-typing-svg.demolab.com?font=Fira+Code\&weight=600\&size=22\&pause=1000\&color=00F2FE\&center=true\&vCenter=true\&width=650\&lines=Secure+Attendance.+Smarter+Verification.;Real-Time+QR+%7C+Face+Liveness+%7C+GPS;Built+to+Prevent+Proxy+Attendance)." alt="SmartAttend animated tagline" />
+\</p>
 
-SmartAttend is a high-concurrency, zero-trust digital attendance management system built to eliminate proxy marking in higher education through time-rotating cryptographic QR codes, dual-step scan verification, client-side biometric liveness checking, GPS geofencing, and hardware device fingerprinting.
+\<p align="center">   \<a href="[https://smartattend.app](https://smartattend.app)">\<img src="[https://img.shields.io/badge/Live%20Application-00C7B7?style=for-the-badge&logo=googlechrome&logoColor=white](https://img.shields.io/badge/Live%20Application-00C7B7?style=for-the-badge\&logo=googlechrome\&logoColor=white)" />\</a>   \<a href="[https://rushikeshpatil03.github.io/Major-Project-Showcase/](https://rushikeshpatil03.github.io/Major-Project-Showcase/)">\<img src="[https://img.shields.io/badge/Project%20Showcase-4285F4?style=for-the-badge&logo=githubpages&logoColor=white](https://img.shields.io/badge/Project%20Showcase-4285F4?style=for-the-badge\&logo=githubpages\&logoColor=white)" />\</a>   \<a href="[https://youtu.be/MfGXQ6VCg54](https://youtu.be/MfGXQ6VCg54)">\<img src="[https://img.shields.io/badge/Project%20Overview-FF0000?style=for-the-badge&logo=youtube&logoColor=white](https://img.shields.io/badge/Project%20Overview-FF0000?style=for-the-badge\&logo=youtube\&logoColor=white)" />\</a> \</p>
 
----
-
-## 🔗 Quick Links (Showcase, Demo, Report & Repositories)
-
-| Resource | Link / Location | Description |
-| :--- | :--- | :--- |
-| **Live Project Showcase** | [rushikeshpatil03.github.io/Major-Project-Showcase](https://rushikeshpatil03.github.io/Major-Project-Showcase/) | Interactive project overview, presentation & media hub |
-| **Live Application Demo** | [smartattend.app](https://smartattend.app) | Live deployed web application & installable Student PWA |
-| **Project Walkthrough Video** | [Watch on YouTube](https://youtu.be/MfGXQ6VCg54) | End-to-end demonstration of Admin, Faculty & Student flows |
-| **Project Report** | [View Project Report Folder](./Project%20Report) | Complete Major Project Report documents |
-| **Research Paper (IEEE)** | [View Paper on Google Drive](https://drive.google.com/file/d/1km5R-ymdWRwbTcEPnHTCaTiA5yW3ny3A/view?usp=sharing) | *SmartAttend: A Spatial-Temporal Multi-Factor Verification Framework for Secure Attendance Management* |
-| **Main Application Repo** | [github.com/RushikeshPatil03/smartattend](https://github.com/RushikeshPatil03/smartattend) | Full-stack React, Node.js, Supabase & Biometric source code |
-| **Showcase Source Repo** | [github.com/RushikeshPatil03/Major-Project-Showcase](https://github.com/RushikeshPatil03/Major-Project-Showcase) | Source code for the GitHub Pages project showcase website |
-| **System Architecture** | [Architecture Blueprint](./SMARTATTEND_ARCHITECTURE_BLUEPRINT.md) | Detailed backend, database & security architecture design |
-| **Master Documentation** | [Master Documentation](./SMART_ATTENDANCE_SYSTEM_MASTER_DOCUMENTATION.md) | Complete feature, API & setup reference |
+\<p align="center">   \<a href="[https://drive.google.com/file/d/1feuIV1rUEG0F75eoOChqkIezaUyPZ3_5/view?usp=sharing](https://drive.google.com/file/d/1feuIV1rUEG0F75eoOChqkIezaUyPZ3_5/view?usp=sharing)">\<img src="[https://img.shields.io/badge/Latest%20Project%20Demo-673AB7?style=for-the-badge&logo=googledrive&logoColor=white](https://img.shields.io/badge/Latest%20Project%20Demo-673AB7?style=for-the-badge\&logo=googledrive\&logoColor=white)" />\</a>   \<a href="[https://drive.google.com/file/d/1km5R-ymdWRwbTcEPnHTCaTiA5yW3ny3A/view?usp=sharing](https://drive.google.com/file/d/1km5R-ymdWRwbTcEPnHTCaTiA5yW3ny3A/view?usp=sharing)">\<img src="[https://img.shields.io/badge/Research%20Paper-00897B?style=for-the-badge&logo=googledocs&logoColor=white](https://img.shields.io/badge/Research%20Paper-00897B?style=for-the-badge\&logo=googledocs\&logoColor=white)" />\</a> \</p>
 
 ---
 
-## 🎥 Project Demo & Walkthrough
+## 💡 About SmartAttend
 
-* **Interactive Project Showcase:** [https://rushikeshpatil03.github.io/Major-Project-Showcase/](https://rushikeshpatil03.github.io/Major-Project-Showcase/)
-* **Live Production Portal:** [https://smartattend.app](https://smartattend.app)
-* **Video Walkthrough:** [https://youtu.be/MfGXQ6VCg54](https://youtu.be/MfGXQ6VCg54)
-* **Key Portals Included:**
-  * **Admin Portal:** Department, batch, subject, faculty & student provisioning + audit trails.
-  * **Faculty Studio:** Dynamic 2–3s rotating QR projector screen, mobile GPS anchor relay, live WebSocket roster & CSV exports.
-  * **Student PWA:** Installable mobile app with sequential QR scanner, TOTP fallback, liveness face check & attendance analytics.
+**SmartAttend** is a real-time, zero-trust attendance management platform designed to prevent proxy attendance in educational institutions.
 
----
+It combines cryptographic QR verification, GPS geofencing, facial liveness detection, and device fingerprinting to establish a more secure and reliable attendance process — without dedicated hardware kiosks.
 
-## 🛠️ Tech Stack
+## 🎬 Project Demonstrations
 
-| Layer | Technologies |
-| :--- | :--- |
-| **Frontend & PWA** | React 19, TypeScript, Vite, Tailwind CSS v4, Framer Motion, `vite-plugin-pwa` |
-| **QR & Scanning** | `html5-qrcode`, Browser `BarcodeDetector` API, `react-qr-code` |
-| **On-Device Biometrics** | `@mediapipe/tasks-vision` (BlazeFace), `face-api.js` (Liveness & 1:1 Descriptor Match) |
-| **Backend API** | Node.js (v20+), Express 4, JWT, `bcryptjs`, Helmet |
-| **Database & Realtime** | Supabase PostgreSQL, Supavisor Connection Pooler (Port 6543), Supabase Realtime (WebSockets) |
-| **Optional Face Microservice** | Python 3.10+, FastAPI, DeepFace (`FaceNet512`), Uvicorn |
-| **Deployment & Edge** | Cloudflare Pages (Frontend CDN), Render (Backend Compute), GitHub Pages (Project Showcase) |
+| Resource                                                                                                     | Description                       |
+| :----------------------------------------------------------------------------------------------------------- | :-------------------------------- |
+| 🌐 [Live Application](https://smartattend.app)                                                               | Deployed attendance platform      |
+| ✨ [Interactive Showcase](https://rushikeshpatil03.github.io/Major-Project-Showcase/)                         | Project presentation and overview |
+| 🎥 [Latest Project Demo](https://drive.google.com/file/d/1feuIV1rUEG0F75eoOChqkIezaUyPZ3_5/view?usp=sharing) | Latest system demonstration       |
+| ▶️ [Project Overview Video](https://youtu.be/MfGXQ6VCg54)                                                    | Earlier YouTube overview          |
+| 📄 [Research Paper](https://drive.google.com/file/d/1km5R-ymdWRwbTcEPnHTCaTiA5yW3ny3A/view?usp=sharing)      | Research manuscript               |
+| 📁 [Project Report](./Project%20Report)                                                                      | Major project documentation       |
 
----
+## 🛡️ Key Features
 
-## 🛡️ Core Security & Anti-Proxy Features
+- **Dynamic QR Authentication** – HMAC-SHA256 signed, time-rotating QR tokens.
+- **Sequential QR Verification** – Two-step scanning to strengthen real-time presence validation.
+- **GPS Geofencing** – Location verification using Haversine distance calculation.
+- **Face Liveness Detection** – Blink and head-movement challenges with facial verification.
+- **Device Fingerprinting** – Registered-device verification to reduce unauthorized access.
+- **TOTP Fallback** – Alternative six-digit authentication mechanism.
+- **Real-Time Attendance** – Live faculty roster and attendance updates.
+- **Analytics & Reports** – Attendance insights and CSV/PDF exports.
 
-1. **Time-Rotating Cryptographic QR Codes:** Regenerates HMAC-SHA256 signed QR tokens every 2–3 seconds to block screenshots and remote sharing.
-2. **Two-Step Sequential Scan Validation:** Requires scanning two consecutive QR iterations within a tight sequence window (`QR_MAX_SEQUENCE_DRIFT=2`) to verify real-time classroom presence.
-3. **Ellipsoidal Haversine GPS Geofencing:** Validates student coordinates against the faculty classroom anchor within a configurable radius.
-4. **Hardware-Bound Device Fingerprinting:** Locks each student account to a registered browser/device fingerprint with faculty-approved device transition workflows.
-5. **Biometric Face & Liveness Verification:** Runs randomized movement challenges (blink, left/right head turn) locally on the client device before issuing a single-use attendance grant.
+## 🧑‍💻 Technology Stack
 
----
+| Layer             | Technologies                                |
+| :---------------- | :------------------------------------------ |
+| Frontend          | React 19, TypeScript, Vite, Tailwind CSS v4 |
+| UI & PWA          | Framer Motion, vite-plugin-pwa              |
+| QR Processing     | html5-qrcode, BarcodeDetector API           |
+| Face Verification | MediaPipe, face-api.js                      |
+| Backend           | Node.js, Express.js, JWT                    |
+| Database          | Supabase PostgreSQL                         |
+| Real-Time         | Supabase Realtime                           |
+| Security          | HMAC-SHA256, bcryptjs, Helmet               |
+| Deployment        | Cloudflare Pages, Render, GitHub Pages      |
 
-## 📂 Repository Structure
+## 🏗️ System Architecture
 
 ```text
-smartattend/
-├── Project Report/          # Final Major Project Report files
-├── src/                     # React + TypeScript frontend & PWA client
-├── server/                  # Node.js Express REST API & cryptographic validation
-├── face-service/            # Optional Python FastAPI FaceNet512 service
-├── public/models/           # Local face-api.js & MediaPipe Wasm/TFLite models
-├── supabase_schema.sql      # PostgreSQL tables, RPCs, RLS & auto-purge triggers
-└── ResearchPaper.pdf        # Research paper manuscript
+       STUDENT / FACULTY / ADMIN
+                  |
+                  v
+        React + TypeScript PWA
+                  |
+          Secure REST APIs
+                  |
+           Node.js + Express
+                  |
+          Supabase PostgreSQL
+                  |
+        Supabase Realtime
+                  
+     Client-Side Face Verification
+       QR + GPS + Device Checks
 ```
 
----
-
-## 🚀 Quick Local Setup
+## ⚙️ Local Development
 
 ```bash
-# 1. Clone the repository
+# Clone the repository
 git clone https://github.com/RushikeshPatil03/smartattend.git
+
+# Enter project directory
 cd smartattend
 
-# 2. Install frontend & backend dependencies
+# Install frontend dependencies
 npm install
-cd server && npm install && cd ..
 
-# 3. Configure environment variables
+# Install backend dependencies
+cd server
+npm install
+cd ..
+
+# Configure environment variables
 cp .env.example .env
 
-# 4. Run development servers
+# Start the frontend
 npm run dev
 ```
 
+Configure the required Supabase credentials and backend environment variables before running the application. Start the backend using its configured development script in a separate terminal.
+
+## 📂 Project Structure
+
+```text
+smartattend/
+├── src/              # React + TypeScript frontend
+├── server/           # Express backend and APIs
+├── face-service/     # Optional Python face service
+├── public/models/    # Face verification models
+├── Project Report/   # Project documentation
+├── supabase_schema.sql
+└── ResearchPaper.pdf
+```
+
+## 📚 Additional Documentation
+
+- [System Architecture Blueprint](./SMARTATTEND_ARCHITECTURE_BLUEPRINT.md)
+- [Master Technical Documentation](./SMART_ATTENDANCE_SYSTEM_MASTER_DOCUMENTATION.md)
+- [Showcase Source Code](https://github.com/RushikeshPatil03/Major-Project-Showcase)
+
 ---
 
-## 👨‍💻 Author
+## 👨‍💻 Developed By
 
-* **Rushikesh Subhash Patil** — Dept. of CSE (Data Science), Ballari Institute of Technology & Management (BITM)
+**Rushikesh Subhash Patil**
+CSE (Data Science) | Ballari Institute of Technology & Management (BITM)
+
+**Project:** SmartAttend — A Spatial-Temporal Multi-Factor Verification Framework for Secure Attendance Management.
+
+\<p align="center">
+&#x20; \<b>Building smarter, safer, and more reliable attendance systems.\</b>
+\</p>
