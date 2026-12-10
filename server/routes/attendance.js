@@ -59,6 +59,7 @@ function invalidateCachedSession(sessionId) {
     const sid = String(sessionId);
     stateStore.invalidateCachedSession(sid);
     sessionTouchThrottleMs.delete(sid);
+    sessionRosterSnapshotCache.delete(sid);
   }
 }
 
@@ -66,6 +67,81 @@ function invalidateCachedSession(sessionId) {
 const batchRosterCache = new Map(); // key -> { batches, cachedAt }
 const batchRosterInflightPromises = new Map();
 const BATCH_ROSTER_CACHE_TTL_MS = 60_000; // 60-second in-memory cache
+
+// Bounded 60s in-memory cache for session_roster_snapshots keyed by sessionId
+const sessionRosterSnapshotCache = new Map(); // sessionId -> { byUsn: Map, count: number, cachedAt: number }
+const sessionRosterSnapshotInflightPromises = new Map();
+const SESSION_ROSTER_CACHE_TTL_MS = 60_000;
+const SESSION_ROSTER_CACHE_MAX_ENTRIES = 500;
+
+async function getCachedSessionRosterSnapshot(sessionId, supabaseClient) {
+  const sid = String(sessionId);
+  const cached = sessionRosterSnapshotCache.get(sid);
+  const now = Date.now();
+  if (cached && now - cached.cachedAt < SESSION_ROSTER_CACHE_TTL_MS) {
+    return cached;
+  }
+
+  if (sessionRosterSnapshotInflightPromises.has(sid)) {
+    return sessionRosterSnapshotInflightPromises.get(sid);
+  }
+
+  const fetchPromise = (async () => {
+    try {
+      if (!supabaseClient) return null;
+
+      const byUsn = new Map();
+      const pageSize = 1000;
+      let from = 0;
+
+      while (true) {
+        const { data, error } = await supabaseClient
+          .from("session_roster_snapshots")
+          .select("enrollment_no, batch_id, batch_name, batch_number")
+          .eq("session_id", sid)
+          .range(from, from + pageSize - 1);
+
+        if (error) {
+          throw error;
+        }
+
+        const rows = Array.isArray(data) ? data : [];
+        for (const row of rows) {
+          const usn = String(row.enrollment_no || "").trim().toUpperCase();
+          if (usn && !byUsn.has(usn)) {
+            byUsn.set(usn, {
+              batch_id: row.batch_id || null,
+              batch_name: row.batch_name || null,
+              batch_number: row.batch_number ?? null,
+            });
+          }
+        }
+
+        if (rows.length < pageSize) break;
+        from += pageSize;
+      }
+
+      if (sessionRosterSnapshotCache.size >= SESSION_ROSTER_CACHE_MAX_ENTRIES) {
+        const oldestKey = sessionRosterSnapshotCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          sessionRosterSnapshotCache.delete(oldestKey);
+        }
+      }
+
+      const entry = { byUsn, count: byUsn.size, cachedAt: Date.now() };
+      sessionRosterSnapshotCache.set(sid, entry);
+      return entry;
+    } catch (err) {
+      console.warn("Snapshot roster cache warning:", err?.message || err);
+      return cached || null;
+    } finally {
+      sessionRosterSnapshotInflightPromises.delete(sid);
+    }
+  })();
+
+  sessionRosterSnapshotInflightPromises.set(sid, fetchPromise);
+  return fetchPromise;
+}
 
 function invalidateBatchRosterCache(id) {
   if (id) {
@@ -194,10 +270,15 @@ function sweepExpiredEphemeralState() {
     }
   }
 
-  // 2. Sweep batch roster cache entries exceeding BATCH_ROSTER_CACHE_TTL_MS (60s)
+  // 2. Sweep batch roster and session snapshot cache entries exceeding 60s TTL
   for (const [key, cached] of batchRosterCache.entries()) {
     if (!cached || now - Number(cached.cachedAt || 0) > BATCH_ROSTER_CACHE_TTL_MS) {
       batchRosterCache.delete(key);
+    }
+  }
+  for (const [key, cached] of sessionRosterSnapshotCache.entries()) {
+    if (!cached || now - Number(cached.cachedAt || 0) > SESSION_ROSTER_CACHE_TTL_MS) {
+      sessionRosterSnapshotCache.delete(key);
     }
   }
 
@@ -441,21 +522,10 @@ async function validateStudentSessionEligibility(student, session, supabaseClien
   if (sessionBatchIds.length > 0 && supabaseClient) {
     const studentUsn = String(student.enrollment_no || "").trim().toUpperCase();
 
-    // Check immutable roster snapshot first (immune to concurrent/future batch modifications)
-    try {
-      const { data: snapRows, error: snapErr } = await supabaseClient
-        .from("session_roster_snapshots")
-        .select("id, batch_id, batch_name, batch_number")
-        .eq("session_id", String(session.id))
-        .eq("enrollment_no", studentUsn)
-        .limit(1);
-
-      if (snapErr) {
-        throw snapErr;
-      }
-
-      const snapMatch = Array.isArray(snapRows) && snapRows.length > 0 ? snapRows[0] : null;
-
+    // Check cached immutable roster snapshot first (immune to concurrent/future batch modifications)
+    const snapCache = await getCachedSessionRosterSnapshot(session.id, supabaseClient);
+    if (snapCache && snapCache.count > 0) {
+      const snapMatch = snapCache.byUsn.get(studentUsn);
       if (snapMatch) {
         if (snapMatch.batch_id) {
           student.assignedBatchId = snapMatch.batch_id;
@@ -463,20 +533,10 @@ async function validateStudentSessionEligibility(student, session, supabaseClien
         return { ok: true };
       }
 
-      const { count: snapCount } = await supabaseClient
-        .from("session_roster_snapshots")
-        .select("id", { count: "exact", head: true })
-        .eq("session_id", String(session.id))
-        .limit(1);
-
-      if (snapCount && snapCount > 0) {
-        return {
-          ok: false,
-          error: "You are not enrolled in this batch session's roster. Please scan during your assigned session.",
-        };
-      }
-    } catch (snapErr) {
-      console.warn("Snapshot enrollment check warning, falling back to cache:", snapErr.message);
+      return {
+        ok: false,
+        error: "You are not enrolled in this batch session's roster. Please scan during your assigned session.",
+      };
     }
 
     const isActivity = session.category === "ACTIVITY" || Boolean(session.activity_id);
@@ -1368,6 +1428,7 @@ const handleMarkAttendance = async (req, res) => {
 
     // Record presence in high-speed memory cache immediately
     await recordInstantPresence(sessionId, student.id);
+    throttledTouchSession(sessionId).catch(() => {});
 
     // --- SHAPED REALTIME BROADCAST (Micro-batched to avoid WS storms) ---
     const broadcastPayload = {

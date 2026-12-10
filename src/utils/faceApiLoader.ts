@@ -376,6 +376,45 @@ export async function preloadForStudent(profilePhotoUrl: string): Promise<void> 
 }
 
 /**
+ * Lightweight descriptor cache warmup (memory -> sessionStorage -> IndexedDB only).
+ * Never loads face-api scripts/weights or compiles WebGL shaders, making it safe on mount.
+ */
+export async function warmCachedDescriptorOnly(url: string): Promise<Float32Array | null> {
+  if (!url || url.trim().length < 5) return null;
+
+  const memCached = memoryDescriptorCache.get(url);
+  if (memCached) return memCached;
+
+  const cacheKey = descriptorCacheKey(url);
+  try {
+    const stored = sessionStorage.getItem(cacheKey);
+    if (stored) {
+      const values = JSON.parse(stored);
+      if (Array.isArray(values) && values.length === 128) {
+        const descriptor = new Float32Array(values);
+        memoryDescriptorCache.set(url, descriptor);
+        return descriptor;
+      }
+    }
+  } catch {
+    // sessionStorage unavailable
+  }
+
+  const idbDescriptor = await idbReadDescriptor(cacheKey);
+  if (idbDescriptor) {
+    memoryDescriptorCache.set(url, idbDescriptor);
+    try {
+      sessionStorage.setItem(cacheKey, JSON.stringify(Array.from(idbDescriptor)));
+    } catch {
+      // sessionStorage unavailable
+    }
+    return idbDescriptor;
+  }
+
+  return null;
+}
+
+/**
  * Clears all three descriptor cache layers:
  *   1. In-memory Map (instant)
  *   2. sessionStorage keys matching "faceapi-profile-v1-" prefix
@@ -607,17 +646,34 @@ export async function computeDescriptorFromImageURL(url: string): Promise<Float3
 let cachedVideoInferenceCanvas: HTMLCanvasElement | null = null;
 let cachedVideoInferenceCtx: CanvasRenderingContext2D | null = null;
 
-export async function computeDescriptorFromVideoFrame(video: HTMLVideoElement): Promise<Float32Array> {
-  if (!video || !video.videoWidth || !video.videoHeight || video.readyState < 2) {
-    throw new Error("Camera feed is not ready yet.");
+export async function computeDescriptorFromVideoFrame(
+  source: HTMLVideoElement | HTMLCanvasElement
+): Promise<Float32Array> {
+  const isCanvas =
+    typeof HTMLCanvasElement !== "undefined" && source instanceof HTMLCanvasElement;
+
+  if (isCanvas) {
+    if (!source.width || !source.height) {
+      throw new Error("Camera feed is not ready yet.");
+    }
+  } else {
+    const video = source as HTMLVideoElement;
+    if (!video || !video.videoWidth || !video.videoHeight || video.readyState < 2) {
+      throw new Error("Camera feed is not ready yet.");
+    }
   }
+
   const faceapi = cachedFaceApi || (await loadModelsIfNeeded());
 
-  // Downscale video frame to optimal inference size (maxDim: 320px).
+  // Downscale frame to optimal inference size (maxDim: 320px).
   // Reduces GPU upload and inference time from ~800ms down to ~70ms on mobile.
   const maxDim = 320;
-  const vw = video.videoWidth;
-  const vh = video.videoHeight;
+  const vw = isCanvas ? source.width : (source as HTMLVideoElement).videoWidth;
+  const vh = isCanvas ? source.height : (source as HTMLVideoElement).videoHeight;
+  if (isCanvas && vw <= maxDim && vh <= maxDim) {
+    return await detectDescriptor(faceapi, source);
+  }
+
   const scale = Math.min(1, maxDim / Math.max(vw, vh));
   const targetW = Math.round(vw * scale);
   const targetH = Math.round(vh * scale);
@@ -629,10 +685,10 @@ export async function computeDescriptorFromVideoFrame(video: HTMLVideoElement): 
   cachedVideoInferenceCanvas.width = targetW;
   cachedVideoInferenceCanvas.height = targetH;
   if (cachedVideoInferenceCtx) {
-    cachedVideoInferenceCtx.drawImage(video, 0, 0, targetW, targetH);
+    cachedVideoInferenceCtx.drawImage(source, 0, 0, targetW, targetH);
   }
 
-  const inputSource = cachedVideoInferenceCtx ? cachedVideoInferenceCanvas : video;
+  const inputSource = cachedVideoInferenceCtx ? cachedVideoInferenceCanvas : source;
   return await detectDescriptor(faceapi, inputSource);
 }
 

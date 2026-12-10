@@ -450,49 +450,69 @@ export default function CameraQrScanner({
       });
       html5QrCodeRef.current = scanner;
 
-      await scanner.start(
-        { facingMode: "environment" },
-        {
-          fps: 24,
-          qrbox: { width: 220, height: 220 },
-          aspectRatio: 1,
-        },
-        (decodedText) => {
-          const rawValue = String(decodedText || "").trim();
-          if (!rawValue) return;
-          if (decodeLockRef.current) return;
+      const startWithOptions = () =>
+        scanner.start(
+          { facingMode: "environment" },
+          {
+            fps: 24,
+            qrbox: { width: 220, height: 220 },
+            aspectRatio: 1,
+          },
+          (decodedText) => {
+            const rawValue = String(decodedText || "").trim();
+            if (!rawValue) return;
+            if (decodeLockRef.current) return;
 
-          const now = Date.now();
-          const isDuplicate =
-            rawValue === lastDetectedValueRef.current &&
-            now - lastDetectedAtRef.current < DUPLICATE_DETECTION_COOLDOWN_MS;
-          if (isDuplicate) return;
+            const now = Date.now();
+            const isDuplicate =
+              rawValue === lastDetectedValueRef.current &&
+              now - lastDetectedAtRef.current < DUPLICATE_DETECTION_COOLDOWN_MS;
+            if (isDuplicate) return;
 
-          lastDetectedValueRef.current = rawValue;
-          lastDetectedAtRef.current = now;
-          decodeLockRef.current = true;
+            lastDetectedValueRef.current = rawValue;
+            lastDetectedAtRef.current = now;
+            decodeLockRef.current = true;
 
-          // Haptic vibration feedback on mobile
-          triggerScanHaptic();
-          if (mountedRef.current) {
-            setScanSuccessPulse(true);
-          }
-
-          try {
-            const shouldClose = onDetectedRef.current(rawValue);
-            if (shouldClose) {
-              void stopFallbackScanner();
-              return;
+            // Haptic vibration feedback on mobile
+            triggerScanHaptic();
+            if (mountedRef.current) {
+              setScanSuccessPulse(true);
             }
-          } catch {
-            // Keep scanning if the parent rejects this decoded value.
+
+            try {
+              const shouldClose = onDetectedRef.current(rawValue);
+              if (shouldClose) {
+                void stopFallbackScanner();
+                return;
+              }
+            } catch {
+              // Keep scanning if the parent rejects this decoded value.
+            }
+            decodeLockRef.current = false;
+          },
+          () => {
+            // Ignore frame-level decode misses while scanning.
           }
-          decodeLockRef.current = false;
-        },
-        () => {
-          // Ignore frame-level decode misses while scanning.
+        );
+
+      try {
+        await startWithOptions();
+      } catch (err: any) {
+        const errName = String(err?.name || "");
+        const errMsg = String(err?.message || "").toLowerCase();
+        if (
+          errName === "NotReadableError" ||
+          errMsg.includes("notreadableerror") ||
+          errMsg.includes("in use") ||
+          errMsg.includes("busy")
+        ) {
+          await new Promise((res) => setTimeout(res, 400));
+          if (!mountedRef.current) return;
+          await startWithOptions();
+        } else {
+          throw err;
         }
-      );
+      }
     };
 
     const startCamera = async () => {
@@ -524,6 +544,7 @@ export default function CameraQrScanner({
         let lastError: any = null;
 
         if (!stream) {
+          let notReadableRetried = false;
           for (let attempt = 0; attempt < 3; attempt++) {
             if (!mountedRef.current) return;
             try {
@@ -540,13 +561,19 @@ export default function CameraQrScanner({
                   break;
                 } catch (fallbackErr: any) {
                   lastError = fallbackErr;
+                  if (fallbackErr?.name === "NotReadableError" && !notReadableRetried) {
+                    notReadableRetried = true;
+                    await new Promise((res) => setTimeout(res, 400));
+                    continue;
+                  }
                   break;
                 }
-              } else if (
-                primaryError?.name === "NotReadableError" ||
-                primaryError?.name === "AbortError"
-              ) {
-                // Wait briefly if hardware camera is releasing from previous step
+              } else if (primaryError?.name === "NotReadableError" && !notReadableRetried) {
+                // 1-time automatic 400ms retry if front camera is still releasing on budget Android HAL
+                notReadableRetried = true;
+                await new Promise((res) => setTimeout(res, 400));
+                continue;
+              } else if (primaryError?.name === "AbortError") {
                 await new Promise((res) => setTimeout(res, 220));
                 continue;
               } else {

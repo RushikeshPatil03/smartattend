@@ -458,6 +458,30 @@ router.get("/recent-sessions", auth(["STUDENT"]), handleStudentRecentSessions);
 // ATTENDANCE OVERVIEW FOR STUDENT
 // GET /api/student/attendance/overview, /api/student/attendance-overview
 // ----------------------------------------------------
+const studentOverviewCache = new Map(); // studentId -> { payload, cachedAt }
+const studentOverviewInflight = new Map(); // studentId -> Promise<payload>
+const STUDENT_OVERVIEW_CACHE_TTL_MS = 30_000;
+const STUDENT_OVERVIEW_CACHE_MAX_ENTRIES = 500;
+
+function setStudentOverviewCache(studentId, payload) {
+  const now = Date.now();
+  // Prune expired entries opportunistically and enforce 500-entry bound
+  if (studentOverviewCache.size >= STUDENT_OVERVIEW_CACHE_MAX_ENTRIES) {
+    for (const [key, entry] of studentOverviewCache.entries()) {
+      if (!entry || now - entry.cachedAt >= STUDENT_OVERVIEW_CACHE_TTL_MS) {
+        studentOverviewCache.delete(key);
+      }
+    }
+    if (studentOverviewCache.size >= STUDENT_OVERVIEW_CACHE_MAX_ENTRIES) {
+      const oldestKey = studentOverviewCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        studentOverviewCache.delete(oldestKey);
+      }
+    }
+  }
+  studentOverviewCache.set(studentId, { payload, cachedAt: now });
+}
+
 const handleStudentAttendanceOverview = async (req, res) => {
   try {
     const student = req.user;
@@ -465,261 +489,283 @@ const handleStudentAttendanceOverview = async (req, res) => {
     const adminId = String(student.created_by_admin || student.createdByAdmin);
     const studentDeptId = String(student.department?.id || student.department);
 
+    const cached = studentOverviewCache.get(studentId);
+    if (cached && Date.now() - cached.cachedAt < STUDENT_OVERVIEW_CACHE_TTL_MS) {
+      return res.json(cached.payload);
+    }
+
+    if (studentOverviewInflight.has(studentId)) {
+      const sharedPayload = await studentOverviewInflight.get(studentId);
+      return res.json(sharedPayload);
+    }
+
     const supabase = getSupabaseClient();
     if (!supabase) return res.status(503).json({ ok: false, error: "Database unavailable" });
 
-    const { data: allSubjects } = await supabase
-      .from("subjects")
-      .select("id, name, code")
-      .eq("created_by_admin", adminId)
-      .eq("year", Number(student.year))
-      .eq("semester", Number(student.semester))
-      .contains("departments", [studentDeptId]);
+    const computePromise = (async () => {
+      const { data: allSubjects } = await supabase
+        .from("subjects")
+        .select("id, name, code")
+        .eq("created_by_admin", adminId)
+        .eq("year", Number(student.year))
+        .eq("semester", Number(student.semester))
+        .contains("departments", [studentDeptId]);
 
-    const subjects = allSubjects || [];
+      const subjects = allSubjects || [];
 
-    const subjectIds = subjects.map((s) => s.id);
-    if (subjectIds.length === 0) {
-      return res.json({
-        ok: true,
-        overview: {
+      const subjectIds = subjects.map((s) => s.id);
+      if (subjectIds.length === 0) {
+        const emptyPayload = {
+          ok: true,
+          overview: {
+            totalClassesConducted: 0,
+            classesAttended: 0,
+            classesMissed: 0,
+            overallAttendancePercentage: 0,
+            subjectCount: 0,
+          },
+          subjects: [],
+        };
+        setStudentOverviewCache(studentId, emptyPayload);
+        return emptyPayload;
+      }
+
+      const studentUsn = String(student.enrollment_no || "").trim().toUpperCase();
+
+      const studentSec = String(student.section || "").trim().toUpperCase();
+      let sessQuery = supabase
+        .from("sessions")
+        .select("id, subject, faculty, department, section, start_time, end_time, is_active, batch_id, batch_ids")
+        .in("subject", subjectIds)
+        .eq("year", Number(student.year))
+        .eq("semester", Number(student.semester))
+        .eq("is_active", false)
+        .not("end_time", "is", null);
+
+      if (studentSec && studentSec !== "ALL" && studentSec !== "*") {
+        sessQuery = sessQuery.or(`section.eq.${studentSec},section.ilike.%${studentSec}%`);
+      }
+
+      const { data: rawSessions } = await sessQuery;
+
+      const sessions = (rawSessions || []).filter(
+        (s) => !s.department || String(s.department) === studentDeptId
+      );
+
+      const sessionIds = sessions.map((s) => s.id);
+      let attendanceRows = [];
+      let studentSnapshots = [];
+      const sessionsWithSnapshotsSet = new Set();
+
+      if (sessionIds.length > 0) {
+        const [{ data: attData }, { data: mySnaps }, { data: anySnaps }] = await Promise.all([
+          supabase
+            .from("attendances")
+            .select("session, timestamp, status")
+            .eq("student", studentId)
+            .in("session", sessionIds)
+            .eq("status", "present"),
+          supabase
+            .from("session_roster_snapshots")
+            .select("session_id, batch_id, batch_name, batch_number")
+            .in("session_id", sessionIds)
+            .or(`student_id.eq.${studentId},enrollment_no.eq.${studentUsn}`),
+          supabase
+            .from("session_roster_snapshots")
+            .select("session_id")
+            .in("session_id", sessionIds),
+        ]);
+
+        attendanceRows = attData || [];
+        studentSnapshots = mySnaps || [];
+        (anySnaps || []).forEach((sn) => sessionsWithSnapshotsSet.add(String(sn.session_id)));
+      }
+
+      const presentBySession = new Map(attendanceRows.map((row) => [String(row.session), row]));
+
+      const studentSnapshotBySession = new Map(
+        studentSnapshots.map((sn) => [String(sn.session_id), sn])
+      );
+
+      // High-performance batch roster retrieval with 60s in-memory caching & inflight deduplication
+      const batchPromises = subjectIds.map((sId) =>
+        getCachedBatches("sub", sId, supabase).catch(() => [])
+      );
+      const subjectBatchLists = await Promise.all(batchPromises);
+
+      const studentBatchesBySubject = new Map();
+      const studentBatchNamesBySubject = new Map();
+
+      subjects.forEach((subj, idx) => {
+        const bList = subjectBatchLists[idx] || [];
+        const enrolledSet = new Set();
+        const enrolledNames = [];
+        bList.forEach((b) => {
+          if (
+            Array.isArray(b.student_enrollments) &&
+            b.student_enrollments.some((u) => String(u).trim().toUpperCase() === studentUsn)
+          ) {
+            enrolledSet.add(String(b.id));
+            enrolledNames.push(b.batch_name || `Batch ${b.batch_number}`);
+          }
+        });
+        studentBatchesBySubject.set(String(subj.id), enrolledSet);
+        studentBatchNamesBySubject.set(String(subj.id), enrolledNames.join(", ") || null);
+      });
+
+      const subjectMap = new Map();
+      subjects.forEach((subject) => {
+        const sId = String(subject.id);
+        subjectMap.set(sId, {
+          subjectId: subject.id,
+          _id: subject.id,
+          subjectName: subject.name,
+          subjectCode: subject.code,
+          batchName: studentBatchNamesBySubject.get(sId) || null,
+          totalClassesConducted: 0,
+          classesAttended: 0,
+          classesMissed: 0,
+          attendancePercentage: 0,
+        });
+      });
+
+      // PASS 1: Index dates where student attended (Absolute Attendance Preservation)
+      const attendedDatesBySubject = new Map();
+      sessions.forEach((session) => {
+        if (presentBySession.has(String(session.id))) {
+          const sId = String(session.subject);
+          const rawDate = session.start_time || "";
+          const dateKey = rawDate ? String(rawDate).slice(0, 10) : "";
+          if (dateKey) {
+            if (!attendedDatesBySubject.has(sId)) attendedDatesBySubject.set(sId, new Set());
+            attendedDatesBySubject.get(sId).add(dateKey);
+          }
+        }
+      });
+
+      // PASS 2: Aggregate conducted & attended counts accurately
+      const unassignedBatchDatesSeen = new Set();
+
+      sessions.forEach((session) => {
+        const sId = String(session.subject);
+        const entry = subjectMap.get(sId);
+        if (!entry) return;
+
+        const isPresent = presentBySession.has(String(session.id));
+
+        // CASE A: ABSOLUTE ATTENDANCE PRESERVATION
+        // Any attendance the student earned is ALWAYS preserved as conducted + attended,
+        // even if batches were later modified, removed, or the student was reassigned.
+        if (isPresent) {
+          entry.totalClassesConducted += 1;
+          entry.classesAttended += 1;
+          return;
+        }
+
+        // CASE B: IMMUTABLE ROSTER SNAPSHOT ELIGIBILITY
+        // If this session has an immutable roster snapshot, membership is frozen
+        if (sessionsWithSnapshotsSet.has(String(session.id))) {
+          if (studentSnapshotBySession.has(String(session.id))) {
+            // Student was on the frozen snapshot roster and missed this session
+            entry.totalClassesConducted += 1;
+            entry.classesMissed += 1;
+          }
+          // If not in snapshot, session was for a different batch and does not count against student
+          return;
+        }
+
+        // CASE C: LEGACY UNATTENDED SESSIONS (FALLBACK)
+        const sessionBatchIds = Array.isArray(session.batch_ids) && session.batch_ids.length > 0
+          ? session.batch_ids.map(String).filter((b) => b && b !== "all" && b !== "ALL")
+          : (session.batch_id && session.batch_id !== "all" && session.batch_id !== "ALL" ? [String(session.batch_id)] : []);
+
+        const isGeneralSession = sessionBatchIds.length === 0;
+
+        if (isGeneralSession) {
+          // General whole-class session: student was expected to attend
+          entry.totalClassesConducted += 1;
+          entry.classesMissed += 1;
+          return;
+        }
+
+        // Batch-specific session:
+        const enrolledBatches = studentBatchesBySubject.get(sId) || new Set();
+
+        if (enrolledBatches.size > 0) {
+          // Student is enrolled in a batch for this subject:
+          const isStudentBatch = sessionBatchIds.some((bId) => enrolledBatches.has(bId));
+          if (isStudentBatch) {
+            // Assigned batch session missed
+            entry.totalClassesConducted += 1;
+            entry.classesMissed += 1;
+          }
+          // If session was for a different batch, it is not counted against this student.
+        } else {
+          // Student has no assigned batch (e.g. batches removed or pending assignment):
+          const rawDate = session.start_time || "";
+          const dateKey = rawDate ? String(rawDate).slice(0, 10) : String(session.id);
+          const attendedOnDate = attendedDatesBySubject.get(sId)?.has(dateKey);
+
+          if (!attendedOnDate) {
+            // Collapse multiple batch sessions on the same date so unassigned students
+            // aren't penalized multiple times for concurrent batch slots
+            const dedupeKey = `${sId}_${dateKey}`;
+            if (!unassignedBatchDatesSeen.has(dedupeKey)) {
+              unassignedBatchDatesSeen.add(dedupeKey);
+              entry.totalClassesConducted += 1;
+              entry.classesMissed += 1;
+            }
+          }
+        }
+      });
+
+      const subjectAnalytics = Array.from(subjectMap.values()).map((entry) => {
+        const pct =
+          entry.totalClassesConducted > 0
+            ? Number(((entry.classesAttended / entry.totalClassesConducted) * 100).toFixed(2))
+            : 0;
+        return { ...entry, attendancePercentage: pct };
+      });
+
+      const overview = subjectAnalytics.reduce(
+        (acc, s) => {
+          acc.totalClassesConducted += s.totalClassesConducted;
+          acc.classesAttended += s.classesAttended;
+          acc.classesMissed += s.classesMissed;
+          return acc;
+        },
+        {
           totalClassesConducted: 0,
           classesAttended: 0,
           classesMissed: 0,
           overallAttendancePercentage: 0,
-          subjectCount: 0,
-        },
-        subjects: [],
-      });
-    }
-
-    const studentUsn = String(student.enrollment_no || "").trim().toUpperCase();
-
-    const studentSec = String(student.section || "").trim().toUpperCase();
-    let sessQuery = supabase
-      .from("sessions")
-      .select("id, subject, faculty, department, section, start_time, end_time, is_active, batch_id, batch_ids")
-      .in("subject", subjectIds)
-      .eq("year", Number(student.year))
-      .eq("semester", Number(student.semester))
-      .eq("is_active", false)
-      .not("end_time", "is", null);
-
-    if (studentSec && studentSec !== "ALL" && studentSec !== "*") {
-      sessQuery = sessQuery.or(`section.eq.${studentSec},section.ilike.%${studentSec}%`);
-    }
-
-    const { data: rawSessions } = await sessQuery;
-
-    const sessions = (rawSessions || []).filter(
-      (s) => !s.department || String(s.department) === studentDeptId
-    );
-
-    const sessionIds = sessions.map((s) => s.id);
-    let attendanceRows = [];
-    if (sessionIds.length > 0) {
-      const { data: attData } = await supabase
-        .from("attendances")
-        .select("session, timestamp, status")
-        .eq("student", studentId)
-        .in("session", sessionIds)
-        .eq("status", "present");
-
-      attendanceRows = attData || [];
-    }
-
-    const presentBySession = new Map(attendanceRows.map((row) => [String(row.session), row]));
-
-    // Fetch immutable session roster snapshots for this student across all these sessions
-    let studentSnapshots = [];
-    const sessionsWithSnapshotsSet = new Set();
-    if (sessionIds.length > 0) {
-      const { data: mySnaps } = await supabase
-        .from("session_roster_snapshots")
-        .select("session_id, batch_id, batch_name, batch_number")
-        .in("session_id", sessionIds)
-        .or(`student_id.eq.${studentId},enrollment_no.eq.${studentUsn}`);
-      studentSnapshots = mySnaps || [];
-
-      const { data: anySnaps } = await supabase
-        .from("session_roster_snapshots")
-        .select("session_id")
-        .in("session_id", sessionIds);
-      (anySnaps || []).forEach((sn) => sessionsWithSnapshotsSet.add(String(sn.session_id)));
-    }
-
-    const studentSnapshotBySession = new Map(
-      studentSnapshots.map((sn) => [String(sn.session_id), sn])
-    );
-
-    // High-performance batch roster retrieval with 60s in-memory caching & inflight deduplication
-    const batchPromises = subjectIds.map((sId) =>
-      getCachedBatches("sub", sId, supabase).catch(() => [])
-    );
-    const subjectBatchLists = await Promise.all(batchPromises);
-
-    const studentBatchesBySubject = new Map();
-    const studentBatchNamesBySubject = new Map();
-
-    subjects.forEach((subj, idx) => {
-      const bList = subjectBatchLists[idx] || [];
-      const enrolledSet = new Set();
-      const enrolledNames = [];
-      bList.forEach((b) => {
-        if (
-          Array.isArray(b.student_enrollments) &&
-          b.student_enrollments.some((u) => String(u).trim().toUpperCase() === studentUsn)
-        ) {
-          enrolledSet.add(String(b.id));
-          enrolledNames.push(b.batch_name || `Batch ${b.batch_number}`);
+          subjectCount: subjectAnalytics.length,
         }
-      });
-      studentBatchesBySubject.set(String(subj.id), enrolledSet);
-      studentBatchNamesBySubject.set(String(subj.id), enrolledNames.join(", ") || null);
-    });
+      );
 
-    const subjectMap = new Map();
-    subjects.forEach((subject) => {
-      const sId = String(subject.id);
-      subjectMap.set(sId, {
-        subjectId: subject.id,
-        _id: subject.id,
-        subjectName: subject.name,
-        subjectCode: subject.code,
-        batchName: studentBatchNamesBySubject.get(sId) || null,
-        totalClassesConducted: 0,
-        classesAttended: 0,
-        classesMissed: 0,
-        attendancePercentage: 0,
-      });
-    });
-
-    // PASS 1: Index dates where student attended (Absolute Attendance Preservation)
-    const attendedDatesBySubject = new Map();
-    sessions.forEach((session) => {
-      if (presentBySession.has(String(session.id))) {
-        const sId = String(session.subject);
-        const rawDate = session.start_time || "";
-        const dateKey = rawDate ? String(rawDate).slice(0, 10) : "";
-        if (dateKey) {
-          if (!attendedDatesBySubject.has(sId)) attendedDatesBySubject.set(sId, new Set());
-          attendedDatesBySubject.get(sId).add(dateKey);
-        }
-      }
-    });
-
-    // PASS 2: Aggregate conducted & attended counts accurately
-    const unassignedBatchDatesSeen = new Set();
-
-    sessions.forEach((session) => {
-      const sId = String(session.subject);
-      const entry = subjectMap.get(sId);
-      if (!entry) return;
-
-      const isPresent = presentBySession.has(String(session.id));
-
-      // CASE A: ABSOLUTE ATTENDANCE PRESERVATION
-      // Any attendance the student earned is ALWAYS preserved as conducted + attended,
-      // even if batches were later modified, removed, or the student was reassigned.
-      if (isPresent) {
-        entry.totalClassesConducted += 1;
-        entry.classesAttended += 1;
-        return;
-      }
-
-      // CASE B: IMMUTABLE ROSTER SNAPSHOT ELIGIBILITY
-      // If this session has an immutable roster snapshot, membership is frozen
-      if (sessionsWithSnapshotsSet.has(String(session.id))) {
-        if (studentSnapshotBySession.has(String(session.id))) {
-          // Student was on the frozen snapshot roster and missed this session
-          entry.totalClassesConducted += 1;
-          entry.classesMissed += 1;
-        }
-        // If not in snapshot, session was for a different batch and does not count against student
-        return;
-      }
-
-      // CASE C: LEGACY UNATTENDED SESSIONS (FALLBACK)
-      const sessionBatchIds = Array.isArray(session.batch_ids) && session.batch_ids.length > 0
-        ? session.batch_ids.map(String).filter((b) => b && b !== "all" && b !== "ALL")
-        : (session.batch_id && session.batch_id !== "all" && session.batch_id !== "ALL" ? [String(session.batch_id)] : []);
-
-      const isGeneralSession = sessionBatchIds.length === 0;
-
-      if (isGeneralSession) {
-        // General whole-class session: student was expected to attend
-        entry.totalClassesConducted += 1;
-        entry.classesMissed += 1;
-        return;
-      }
-
-      // Batch-specific session:
-      const enrolledBatches = studentBatchesBySubject.get(sId) || new Set();
-
-      if (enrolledBatches.size > 0) {
-        // Student is enrolled in a batch for this subject:
-        const isStudentBatch = sessionBatchIds.some((bId) => enrolledBatches.has(bId));
-        if (isStudentBatch) {
-          // Assigned batch session missed
-          entry.totalClassesConducted += 1;
-          entry.classesMissed += 1;
-        }
-        // If session was for a different batch, it is not counted against this student.
-      } else {
-        // Student has no assigned batch (e.g. batches removed or pending assignment):
-        const rawDate = session.start_time || "";
-        const dateKey = rawDate ? String(rawDate).slice(0, 10) : String(session.id);
-        const attendedOnDate = attendedDatesBySubject.get(sId)?.has(dateKey);
-
-        if (!attendedOnDate) {
-          // Collapse multiple batch sessions on the same date so unassigned students
-          // aren't penalized multiple times for concurrent batch slots
-          const dedupeKey = `${sId}_${dateKey}`;
-          if (!unassignedBatchDatesSeen.has(dedupeKey)) {
-            unassignedBatchDatesSeen.add(dedupeKey);
-            entry.totalClassesConducted += 1;
-            entry.classesMissed += 1;
-          }
-        }
-      }
-    });
-
-    const subjectAnalytics = Array.from(subjectMap.values()).map((entry) => {
-      const pct =
-        entry.totalClassesConducted > 0
-          ? Number(((entry.classesAttended / entry.totalClassesConducted) * 100).toFixed(2))
+      overview.overallAttendancePercentage =
+        overview.totalClassesConducted > 0
+          ? Number(
+              ((overview.classesAttended / overview.totalClassesConducted) * 100).toFixed(2)
+            )
           : 0;
-      return { ...entry, attendancePercentage: pct };
-    });
 
-    const overview = subjectAnalytics.reduce(
-      (acc, s) => {
-        acc.totalClassesConducted += s.totalClassesConducted;
-        acc.classesAttended += s.classesAttended;
-        acc.classesMissed += s.classesMissed;
-        return acc;
-      },
-      {
-        totalClassesConducted: 0,
-        classesAttended: 0,
-        classesMissed: 0,
-        overallAttendancePercentage: 0,
-        subjectCount: subjectAnalytics.length,
-      }
-    );
+      const payload = {
+        ok: true,
+        overview,
+        subjects: subjectAnalytics,
+      };
+      setStudentOverviewCache(studentId, payload);
+      return payload;
+    })();
 
-    overview.overallAttendancePercentage =
-      overview.totalClassesConducted > 0
-        ? Number(
-            ((overview.classesAttended / overview.totalClassesConducted) * 100).toFixed(2)
-          )
-        : 0;
-
-    return res.json({
-      ok: true,
-      overview,
-      subjects: subjectAnalytics,
-    });
+    studentOverviewInflight.set(studentId, computePromise);
+    try {
+      const payload = await computePromise;
+      return res.json(payload);
+    } finally {
+      studentOverviewInflight.delete(studentId);
+    }
   } catch (err) {
     console.error("Student attendance overview error:", err);
     return res.status(500).json({ ok: false, error: "Server error" });

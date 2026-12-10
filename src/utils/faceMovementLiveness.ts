@@ -34,9 +34,9 @@ export const DEFAULT_MOVEMENT_ROTATION_THRESHOLD = Number(
 );
 
 // Calibrated for intentional, clearly visible head movements (~15°–20° turn)
-export const RELATIVE_YAW_DELTA_THRESHOLD = 0.068;
-export const RELATIVE_PITCH_DELTA_THRESHOLD = 0.058;
-export const MIN_LIVENESS_DURATION_MS = 350;
+export const RELATIVE_YAW_DELTA_THRESHOLD = 0.065;
+export const RELATIVE_PITCH_DELTA_THRESHOLD = 0.055;
+export const MIN_LIVENESS_DURATION_MS = 300;
 export const CONSECUTIVE_FRAMES_REQUIRED = 2;
 
 export type ChallengeDirection = "UP" | "DOWN" | "LEFT" | "RIGHT";
@@ -275,7 +275,7 @@ export async function runMovementLiveness(
 
     if (!pose) {
       missingFaceSamples += 1;
-      const maxMissingAllowed = !baseline ? 5 : 14;
+      const maxMissingAllowed = !baseline ? 16 : 14;
       if (missingFaceSamples >= maxMissingAllowed) {
         break;
       }
@@ -364,7 +364,7 @@ export async function runMovementLiveness(
     // Small deadzone: if delta < 0.015, knob rests calmly at center when looking straight ahead
     const DEADZONE_DELTA = 0.015;
     const progress =
-      delta <= DEADZONE_DELTA
+      delta < DEADZONE_DELTA
         ? 0
         : Math.min(1.0, Math.max(0, (delta - DEADZONE_DELTA) / (threshold - DEADZONE_DELTA)));
 

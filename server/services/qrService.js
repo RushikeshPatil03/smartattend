@@ -20,6 +20,8 @@ const GRACE_PERIOD_BLOCKS = 3; // Allows current block + past 3 blocks (8-second
 const qrMemoryStore = new Map();     // sessionId -> state object
 const l1SecretCache = new Map();     // sessionId -> { secretKey, expiresAt }
 const qrDbWriteThrottle = new Map(); // sessionId -> lastDbWriteAt timestamp
+const qrDbWriteTimers = new Map();   // sessionId -> pending debounced write timer
+const QR_DB_WRITE_DEBOUNCE_MS = 30_000;
 
 // Auto-clean stale memory every 10 minutes to prevent memory leaks
 setInterval(() => {
@@ -157,28 +159,52 @@ async function getQRState(sessionId) {
   return { recentTokenHashes: [], lastIssuedAt: null, lastToken: null };
 }
 
+async function flushQRStateToDb(sid) {
+  const latestState = qrMemoryStore.get(sid);
+  if (!latestState) return;
+
+  qrDbWriteThrottle.set(sid, Date.now());
+  const supabase = getSupabaseClient();
+  if (!supabase) return;
+
+  try {
+    const expiresAt = new Date(Date.now() + 300 * 1000).toISOString();
+    await supabase.from("qr_states").upsert({
+      session_id: sid,
+      state: latestState,
+      expires_at: expiresAt,
+      updated_at: new Date().toISOString(),
+    });
+  } catch {
+    // Memory store is already updated
+  }
+}
+
 async function setQRState(sessionId, state) {
   const sid = String(sessionId);
   qrMemoryStore.set(sid, state);
 
-  const lastWrite = qrDbWriteThrottle.get(sid) || 0;
-  if (Date.now() - lastWrite >= 30_000) {
-    qrDbWriteThrottle.set(sid, Date.now());
-    const supabase = getSupabaseClient();
-    if (supabase) {
-      try {
-        const expiresAt = new Date(Date.now() + 300 * 1000).toISOString();
-        await supabase.from("qr_states").upsert({
-          session_id: sid,
-          state,
-          expires_at: expiresAt,
-          updated_at: new Date().toISOString(),
-        });
-      } catch {
-        // Memory store is already updated
-      }
-    }
+  if (qrDbWriteTimers.has(sid)) {
+    return;
   }
+
+  const lastWrite = qrDbWriteThrottle.get(sid) || 0;
+  const elapsed = Date.now() - lastWrite;
+
+  if (elapsed >= QR_DB_WRITE_DEBOUNCE_MS) {
+    void flushQRStateToDb(sid);
+    return;
+  }
+
+  const waitMs = Math.max(50, QR_DB_WRITE_DEBOUNCE_MS - elapsed);
+  const timer = setTimeout(() => {
+    qrDbWriteTimers.delete(sid);
+    if (qrMemoryStore.has(sid)) {
+      void flushQRStateToDb(sid);
+    }
+  }, waitMs);
+  if (timer.unref) timer.unref();
+  qrDbWriteTimers.set(sid, timer);
 }
 
 async function generateQRToken({ sessionId, facultyId, subjectId, location }) {
@@ -298,6 +324,11 @@ async function validateTwoStepQR({ sessionId, firstToken, secondToken }) {
 async function clearSessionQR(sessionId) {
   if (!sessionId) return;
   const sid = String(sessionId);
+  const pendingTimer = qrDbWriteTimers.get(sid);
+  if (pendingTimer) {
+    clearTimeout(pendingTimer);
+    qrDbWriteTimers.delete(sid);
+  }
   qrMemoryStore.delete(sid);
   l1SecretCache.delete(sid);
   qrDbWriteThrottle.delete(sid);

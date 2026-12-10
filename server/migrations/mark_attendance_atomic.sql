@@ -4,8 +4,9 @@
 -- Collapses 4-5 network round-trips into ONE atomic stored procedure.
 -- Validates session status, cohort eligibility, section match, and batch roster,
 -- performs idempotent ON CONFLICT (session, student) DO NOTHING insertion,
--- updates session last_activity_at, and returns structured JSONB for
--- immediate WebSocket/Realtime broadcast and frontend response.
+-- and returns structured JSONB for immediate WebSocket/Realtime broadcast
+-- and frontend response (session last_activity_at is updated asynchronously
+-- via Node.js throttledTouchSession to prevent single-row lock contention).
 -- ========================================================================
 
 CREATE OR REPLACE FUNCTION mark_student_attendance_atomic(
@@ -39,12 +40,11 @@ DECLARE
     v_matched_batch_id UUID;
     v_is_activity BOOLEAN := false;
 BEGIN
-    -- 1. Lock & Verify Session
+    -- 1. Verify Session (non-blocking read; concurrency safety via ON CONFLICT DO NOTHING)
     SELECT *
     INTO v_session
     FROM sessions
-    WHERE id = p_session_id
-    FOR SHARE;
+    WHERE id = p_session_id;
 
     IF NOT FOUND THEN
         RETURN jsonb_build_object(
@@ -279,11 +279,6 @@ BEGIN
     )
     ON CONFLICT (session, student) DO NOTHING
     RETURNING * INTO v_attendance;
-
-    -- Keep session last_activity_at warm
-    UPDATE sessions
-    SET last_activity_at = now()
-    WHERE id = p_session_id;
 
     IF v_attendance.id IS NULL THEN
         -- Record already existed! Fetch it

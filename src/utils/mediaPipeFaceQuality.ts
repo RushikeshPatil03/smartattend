@@ -221,9 +221,18 @@ export async function detectMediaPipePose(
   try {
     const result = detector.detectForVideo(video, performance.now());
     const detections = result.detections || [];
-    if (detections.length !== 1) return null;
+    if (detections.length === 0) return null;
 
-    const detection = detections[0];
+    const detection =
+      detections.length === 1
+        ? detections[0]
+        : detections.reduce((largest, current) => {
+            const largestArea =
+              (largest.boundingBox?.width || 0) * (largest.boundingBox?.height || 0);
+            const currentArea =
+              (current.boundingBox?.width || 0) * (current.boundingBox?.height || 0);
+            return currentArea > largestArea ? current : largest;
+          });
     const keypoints = detection.keypoints || [];
     if (keypoints.length < 4) return null;
 

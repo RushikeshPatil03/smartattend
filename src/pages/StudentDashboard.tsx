@@ -22,7 +22,7 @@ import {
 import { createSequentialBuffer } from "../services/sequentialQrBuffer";
 import { parseQrPayload, RotatingQrPayload } from "../utils/totpQrGenerator";
 
-import { preloadForStudent } from "../utils/faceApiLoader";
+import { preloadForStudent, warmCachedDescriptorOnly } from "../utils/faceApiLoader";
 import { prewarmMediaPipe } from "../utils/mediaPipeFaceQuality";
 
 import {
@@ -1196,6 +1196,8 @@ const StudentDashboard: React.FC = () => {
   } | null>(null);
   const faceGrantTokenRef = useRef<string | null>(null);
   const faceGrantPromiseRef = useRef<Promise<any> | null>(null);
+  const aiWarmupTriggeredRef = useRef(false);
+  const aiWarmupTimerRef = useRef<number | null>(null);
 
   const faceVerified = faceVerifiedUntil > Date.now();
   const registeredFacePhoto = useMemo(() => {
@@ -1275,8 +1277,22 @@ const StudentDashboard: React.FC = () => {
     }
   }
 
+  const triggerAiWarmup = useCallback(() => {
+    if (aiWarmupTriggeredRef.current) return;
+    aiWarmupTriggeredRef.current = true;
+    if (aiWarmupTimerRef.current != null) {
+      window.clearTimeout(aiWarmupTimerRef.current);
+      aiWarmupTimerRef.current = null;
+    }
+    if (registeredFacePhoto) {
+      void preloadForStudent(registeredFacePhoto);
+    }
+    void prewarmMediaPipe();
+  }, [registeredFacePhoto]);
+
   useEffect(() => {
     mountedRef.current = true;
+    aiWarmupTriggeredRef.current = false;
 
     // 1. EAGER COMPONENT PRELOAD: Preload LivePhotoCapture & CameraQrScanner immediately
     // so JS chunks are parsed and compiled in mobile RAM before student taps anything.
@@ -1289,20 +1305,29 @@ const StudentDashboard: React.FC = () => {
     });
     gpsStopRef.current = stopGpsWatcher;
 
-    // 3. IDLE WEBGL & NEURAL NETWORK MODEL PRE-WARMING:
-    // Warm up MediaPipe models and TinyFaceDetector WASM in idle time (requestIdleCallback).
-    // Preloads student reference photo descriptor into IndexedDB / RAM.
-    // Strictly does NOT acquire physical hardware camera streams in the background on mount.
+    // 3. LIGHTWEIGHT CACHE CHECK ON MOUNT (zero WebGL/WASM work):
+    // Checks IndexedDB/sessionStorage for a cached reference descriptor and pre-warms QR detector.
     scheduleIdle(() => {
       if (!mountedRef.current) return;
       if (registeredFacePhoto) {
-        void preloadForStudent(registeredFacePhoto);
+        void warmCachedDescriptorOnly(registeredFacePhoto);
       }
-      void prewarmMediaPipe();
       void prewarmQrCamera();
     }, 150);
 
-    // 4. Background permission query & department list sync
+    // 4. DEFERRED AI WEBGL & MEDIAPIPE WARMUP (2000ms):
+    // Avoids saturating low-budget mobile CPUs/GPUs immediately after login, or triggers early on button press.
+    aiWarmupTimerRef.current = window.setTimeout(() => {
+      aiWarmupTimerRef.current = null;
+      if (!mountedRef.current) return;
+      scheduleIdle(() => {
+        if (mountedRef.current) {
+          triggerAiWarmup();
+        }
+      }, 250);
+    }, 2000);
+
+    // 5. Background permission query & department list sync
     scheduleIdle(() => {
       if (!mountedRef.current) return;
       if (typeof navigator !== "undefined" && navigator?.permissions?.query) {
@@ -1318,6 +1343,10 @@ const StudentDashboard: React.FC = () => {
       releasePrewarmedFrontStream();
       gpsStopRef.current?.();
       gpsStopRef.current = null;
+      if (aiWarmupTimerRef.current != null) {
+        window.clearTimeout(aiWarmupTimerRef.current);
+        aiWarmupTimerRef.current = null;
+      }
       if (resetTimerRef.current) {
         window.clearTimeout(resetTimerRef.current);
         resetTimerRef.current = null;
@@ -1328,7 +1357,7 @@ const StudentDashboard: React.FC = () => {
         sessionExpiredToastTimerRef.current = null;
       }
     };
-  }, [registeredFacePhoto]);
+  }, [registeredFacePhoto, triggerAiWarmup]);
 
   const closeScanner = useCallback((value: ScannerResult) => {
     dynamicPairLockedRef.current = true;
@@ -1434,12 +1463,12 @@ const StudentDashboard: React.FC = () => {
       handleFaceSessionExpired();
     }, FACE_VERIFICATION_WINDOW_MS);
 
-    // Give mobile OS 120ms to flush the front camera hardware before opening rear camera
+    // Give mobile OS 250ms to flush the front camera hardware before opening rear camera
     setStatusMsg("Step 2 of 2: Scan Classroom QR");
     setTimeout(() => {
       if (!mountedRef.current) return;
       void submitQrAttendance();
-    }, 120);
+    }, 250);
   }, [handleFaceSessionExpired]);
 
   useEffect(() => {
@@ -1878,6 +1907,7 @@ const StudentDashboard: React.FC = () => {
 
   const handleStartAttendance = useCallback(() => {
     if (busy) return;
+    triggerAiWarmup();
 
     if (!registeredFacePhoto || registeredFacePhoto.length < 5) {
       setScanStep("ERROR");
@@ -1909,7 +1939,7 @@ const StudentDashboard: React.FC = () => {
 
     // Warm up GPS location only — NEVER prewarm rear camera while front camera is starting!
     void warmLocation();
-  }, [busy, registeredFacePhoto, submitQrAttendance, warmLocation]);
+  }, [busy, registeredFacePhoto, submitQrAttendance, triggerAiWarmup, warmLocation]);
 
   const simulateScan = useCallback(() => {
     handleStartAttendance();
@@ -2339,8 +2369,14 @@ const StudentDashboard: React.FC = () => {
             )}
 
             <Button
-              onPointerDown={() => void touchDownPrewarmFrontCamera()}
-              onTouchStart={() => void touchDownPrewarmFrontCamera()}
+              onPointerDown={() => {
+                triggerAiWarmup();
+                void touchDownPrewarmFrontCamera();
+              }}
+              onTouchStart={() => {
+                triggerAiWarmup();
+                void touchDownPrewarmFrontCamera();
+              }}
               onClick={() => void handleStartAttendance()}
               className="bg-teal-600 hover:bg-teal-500 active:bg-teal-700 w-full py-3.5 text-base sm:text-lg font-bold text-white shadow-lg shadow-teal-950/50 rounded-xl cursor-pointer flex items-center justify-center gap-2 transition disabled:opacity-60"
               disabled={busy}

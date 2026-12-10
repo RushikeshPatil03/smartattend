@@ -17,11 +17,11 @@ const FACULTY_AUTH_SELECT =
 const ADMIN_AUTH_SELECT =
   "id, name, email, password_hash, college_name, profile_photo_url";
 
-const MINIMAL_AUTH_SELECT =
-  "id, name, email, password_hash";
-
-const MINIMAL_PROFILE_SELECT =
-  "id, name, email, profile_photo_url";
+const ROLE_AUTH_CONFIG = {
+  ADMIN: { table: "admins", select: ADMIN_AUTH_SELECT },
+  FACULTY: { table: "faculties", select: FACULTY_AUTH_SELECT },
+  STUDENT: { table: "students", select: STUDENT_AUTH_SELECT },
+};
 
 const { verifyUserPassword } = require("../services/authService");
 
@@ -312,30 +312,17 @@ router.post(
       let user = null;
       const normalizedEmail = String(email).trim().toLowerCase();
 
-      if (roleUpper === "ADMIN") {
-        let { data, error } = await supabase.from("admins").select(ADMIN_AUTH_SELECT).ilike("email", normalizedEmail).single();
-        if (error || !data) {
-          const fallback = await supabase.from("admins").select(MINIMAL_AUTH_SELECT).ilike("email", normalizedEmail).single();
-          data = fallback.data;
-        }
-        user = data;
-      } else if (roleUpper === "FACULTY") {
-        let { data, error } = await supabase.from("faculties").select(FACULTY_AUTH_SELECT).ilike("email", normalizedEmail).single();
-        if (error || !data) {
-          const fallback = await supabase.from("faculties").select(MINIMAL_AUTH_SELECT).ilike("email", normalizedEmail).single();
-          data = fallback.data;
-        }
-        user = data;
-      } else if (roleUpper === "STUDENT") {
-        let { data, error } = await supabase.from("students").select(STUDENT_AUTH_SELECT).ilike("email", normalizedEmail).single();
-        if (error || !data) {
-          const fallback = await supabase.from("students").select(MINIMAL_AUTH_SELECT).ilike("email", normalizedEmail).single();
-          data = fallback.data;
-        }
-        user = data;
-      } else {
+      const authTarget = ROLE_AUTH_CONFIG[roleUpper];
+      if (!authTarget) {
         return res.status(400).json({ ok: false, error: "Invalid role" });
       }
+
+      const { data } = await supabase
+        .from(authTarget.table)
+        .select(authTarget.select)
+        .ilike("email", normalizedEmail)
+        .maybeSingle();
+      user = data || null;
 
       if (!user) {
         return res.status(401).json({ ok: false, error: "User not found" });
@@ -501,11 +488,11 @@ router.post("/refresh", async (req, res) => {
       // If student or faculty, query their personal profile_photo_url so their photo is never lost
       if (role === "STUDENT") {
         fetches.push(
-          supabase.from("students").select("profile_photo_url").eq("id", userId).single().then(r => r.data?.profile_photo_url || null).catch(() => null)
+          supabase.from("students").select("profile_photo_url").eq("id", userId).maybeSingle().then(r => r.data?.profile_photo_url || null).catch(() => null)
         );
       } else if (role === "FACULTY") {
         fetches.push(
-          supabase.from("faculties").select("profile_photo_url").eq("id", userId).single().then(r => r.data?.profile_photo_url || null).catch(() => null)
+          supabase.from("faculties").select("profile_photo_url").eq("id", userId).maybeSingle().then(r => r.data?.profile_photo_url || null).catch(() => null)
         );
       }
 
@@ -531,27 +518,14 @@ router.post("/refresh", async (req, res) => {
       };
     } else {
       // Fallback path: Legacy tokens lacking embedded fields
-      if (role === "ADMIN") {
-        let { data, error } = await supabase.from("admins").select(ADMIN_AUTH_SELECT).eq("id", userId).single();
-        if (error || !data) {
-          const fallback = await supabase.from("admins").select(MINIMAL_PROFILE_SELECT).eq("id", userId).single();
-          data = fallback.data;
-        }
-        user = data;
-      } else if (role === "FACULTY") {
-        let { data, error } = await supabase.from("faculties").select(FACULTY_AUTH_SELECT).eq("id", userId).single();
-        if (error || !data) {
-          const fallback = await supabase.from("faculties").select(MINIMAL_PROFILE_SELECT).eq("id", userId).single();
-          data = fallback.data;
-        }
-        user = data;
-      } else if (role === "STUDENT") {
-        let { data, error } = await supabase.from("students").select(STUDENT_AUTH_SELECT).eq("id", userId).single();
-        if (error || !data) {
-          const fallback = await supabase.from("students").select(MINIMAL_PROFILE_SELECT).eq("id", userId).single();
-          data = fallback.data;
-        }
-        user = data;
+      const refreshTarget = ROLE_AUTH_CONFIG[role];
+      if (refreshTarget) {
+        const { data } = await supabase
+          .from(refreshTarget.table)
+          .select(refreshTarget.select)
+          .eq("id", userId)
+          .maybeSingle();
+        user = data || null;
       }
 
       if (!user) {

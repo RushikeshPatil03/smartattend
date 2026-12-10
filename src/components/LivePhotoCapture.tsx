@@ -119,8 +119,8 @@ const FRONT_CAMERA_CONSTRAINTS: MediaStreamConstraints = {
   video: {
     facingMode: "user" as const,
     width: { ideal: 480, max: 640 },
-    height: { ideal: 480, max: 640 },
-    frameRate: { ideal: 30, max: 30 },
+    height: { ideal: 480, max: 480 },
+    frameRate: { ideal: 24, max: 30 },
   },
 };
 
@@ -129,7 +129,7 @@ const FRONT_CAMERA_FALLBACK_CONSTRAINTS: MediaStreamConstraints = {
   video: {
     facingMode: "user" as const,
     width: { ideal: 480, max: 640 },
-    height: { ideal: 480, max: 640 },
+    height: { ideal: 480, max: 480 },
   },
 };
 
@@ -343,6 +343,7 @@ const LivePhotoCapture: React.FC<{
   const retryCooldownTimerRef = useRef<number | null>(null);
   const verificationInFlightRef = useRef(false);
   const smoothedProgressRef = useRef(0);
+  const frontalCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const alignmentReady = true;
   const canAutoGateCapture = false;
@@ -610,27 +611,39 @@ const LivePhotoCapture: React.FC<{
         } catch {
           // Autoplay fallback
         }
-        // Wait until video has valid dimensions before lifting loading state
+        // Wait until video has valid dimensions and readyState >= 2 before lifting loading state
         await new Promise<void>((resolve) => {
-          if (video.videoWidth > 0 && video.videoHeight > 0) {
+          const isVideoReady = () => video.videoWidth > 0 && video.readyState >= 2;
+          if (isVideoReady()) {
             setCameraLoading(false);
             resolve();
             return;
           }
+          let settled = false;
+          let pollId: number | null = null;
+          let timeoutId: number | null = null;
+          const cleanup = () => {
+            video.removeEventListener("loadeddata", onFrame);
+            video.removeEventListener("playing", onFrame);
+            if (pollId != null) window.clearInterval(pollId);
+            if (timeoutId != null) window.clearTimeout(timeoutId);
+          };
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            setCameraLoading(false);
+            resolve();
+          };
           const onFrame = () => {
-            if (video.videoWidth > 0 && video.videoHeight > 0) {
-              video.removeEventListener("loadeddata", onFrame);
-              video.removeEventListener("playing", onFrame);
-              setCameraLoading(false);
-              resolve();
+            if (isVideoReady()) {
+              finish();
             }
           };
           video.addEventListener("loadeddata", onFrame);
           video.addEventListener("playing", onFrame);
-          setTimeout(() => {
-            setCameraLoading(false);
-            resolve();
-          }, 600);
+          pollId = window.setInterval(onFrame, 100);
+          timeoutId = window.setTimeout(finish, 2000);
         });
       }
     } catch (error: any) {
@@ -668,39 +681,57 @@ const LivePhotoCapture: React.FC<{
         setLivenessPassed(false);
         setLivenessChallenge(null);
         setLivenessDirection(null);
-        // 1. Movement Liveness Challenge with Concurrent 1:1 Biometric Extraction
+        // 1. Movement Liveness Challenge (BlazeFace only — zero WebGL CNN stall during head turn)
         if (!isModelsLoaded()) {
           await loadModelsIfNeeded();
         }
         let lastReportedPrompt = "";
         let lastReportedDirection: ChallengeDirection | null = null;
-        let lastReportedProgress = 0;
 
-        // Concurrent biometric matching promise:
-        // Established the millisecond the initial frontal baseline is computed.
-        let liveBiometricPromise: Promise<{
-          capturedDataUrl: string;
-          match: { matched: boolean; similarity: number; distance: number; threshold: number };
-        }> | null = null;
+        // Reusable 320px frontal snapshot & cached reference descriptor:
+        // Captured synchronously (<2ms, zero GPU stall) once frontal baseline is stable,
+        // then evaluated right after liveness completes so the pill arrow glides smoothly.
+        let frontalSnapshotCanvas: HTMLCanvasElement | null = null;
+        let referenceDescriptorPromise: Promise<Float32Array> | null = null;
 
-        const startConcurrentBiometricExtraction = () => {
-          if (liveBiometricPromise || !videoRef.current) return;
+        const snapshotFrontalFrame = () => {
+          if (frontalSnapshotCanvas || !videoRef.current) return;
           const videoEl = videoRef.current;
-          liveBiometricPromise = (async () => {
-            const [capturedDataUrl, referenceDescriptor, liveDescriptor] = await Promise.all([
-              captureVideoFrame(videoEl, DEFAULT_CAPTURE_OPTIONS),
-              computeDescriptorFromImageURL(faceVerificationReferenceUrl!),
-              computeDescriptorFromVideoFrame(videoEl),
-            ]);
-            const match = await compareFaceDescriptors(referenceDescriptor, liveDescriptor);
-            return { capturedDataUrl, match };
-          })();
+          if (!videoEl.videoWidth || !videoEl.videoHeight || videoEl.readyState < 2) return;
+
+          const maxDim = 320;
+          const vw = videoEl.videoWidth;
+          const vh = videoEl.videoHeight;
+          const scale = Math.min(1, maxDim / Math.max(vw, vh));
+          const targetW = Math.max(1, Math.round(vw * scale));
+          const targetH = Math.max(1, Math.round(vh * scale));
+
+          if (!frontalCanvasRef.current) {
+            frontalCanvasRef.current = document.createElement("canvas");
+          }
+          const canvas = frontalCanvasRef.current;
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          if (ctx) {
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.drawImage(videoEl, 0, 0, targetW, targetH);
+            frontalSnapshotCanvas = canvas;
+          }
+        };
+
+        const ensureReferenceDescriptor = () => {
+          if (!referenceDescriptorPromise) {
+            referenceDescriptorPromise = computeDescriptorFromImageURL(faceVerificationReferenceUrl!);
+          }
+          return referenceDescriptorPromise;
         };
 
         const liveness = await runMovementLiveness(videoRef.current!, {
           onBaselineEstablished: () => {
-            // First 2 stable frontal frames established baseline: fire extraction concurrently!
-            startConcurrentBiometricExtraction();
+            // First 2 stable frontal frames established baseline: snapshot frame without WebGL inference
+            snapshotFrontalFrame();
+            void ensureReferenceDescriptor().catch(() => {});
           },
           onChallengeUpdate: (update) => {
             if (update.prompt !== lastReportedPrompt) {
@@ -730,34 +761,36 @@ const LivePhotoCapture: React.FC<{
           throw new Error(liveness.reason || "Live face movement was not detected.");
         }
 
-        // Liveness confirmed! Ensure biometric extraction was kicked off
-        if (!liveBiometricPromise && videoRef.current) {
-          startConcurrentBiometricExtraction();
+        // Liveness confirmed! Now run 1:1 FaceRecognitionNet descriptor match on the captured frontal canvas
+        const primarySource = frontalSnapshotCanvas || videoRef.current;
+        if (!primarySource) {
+          throw new Error("Unable to capture video frame for identity match.");
         }
 
-        let biometricResult: {
-          capturedDataUrl: string;
-          match: { matched: boolean; similarity: number; distance: number; threshold: number };
-        };
-
+        const referenceDescriptor = await ensureReferenceDescriptor();
+        let liveDescriptor: Float32Array;
+        let usedFrontalCanvas = Boolean(frontalSnapshotCanvas);
         try {
-          biometricResult = await liveBiometricPromise!;
-        } catch {
-          // Resilient fallback: re-run once if initial frame extraction failed
-          if (videoRef.current) {
-            const [capturedDataUrl, referenceDescriptor, liveDescriptor] = await Promise.all([
-              captureVideoFrame(videoRef.current, DEFAULT_CAPTURE_OPTIONS),
-              computeDescriptorFromImageURL(faceVerificationReferenceUrl!),
-              computeDescriptorFromVideoFrame(videoRef.current),
-            ]);
-            const match = await compareFaceDescriptors(referenceDescriptor, liveDescriptor);
-            biometricResult = { capturedDataUrl, match };
+          liveDescriptor = await computeDescriptorFromVideoFrame(primarySource);
+        } catch (err) {
+          if (
+            frontalSnapshotCanvas &&
+            videoRef.current &&
+            videoRef.current.videoWidth > 0 &&
+            videoRef.current.readyState >= 2
+          ) {
+            usedFrontalCanvas = false;
+            liveDescriptor = await computeDescriptorFromVideoFrame(videoRef.current);
           } else {
-            throw new Error("Unable to capture video frame for identity match.");
+            throw err;
           }
         }
 
-        const { capturedDataUrl, match } = biometricResult;
+        const match = await compareFaceDescriptors(referenceDescriptor, liveDescriptor);
+        const capturedDataUrl =
+          usedFrontalCanvas && frontalSnapshotCanvas
+            ? frontalSnapshotCanvas.toDataURL("image/jpeg", DEFAULT_CAPTURE_OPTIONS.quality)
+            : captureVideoFrame(videoRef.current!, DEFAULT_CAPTURE_OPTIONS);
         if (!match.matched) {
           throw new Error(
             `Face mismatch: Detected face does not match the registered account photo (Similarity: ${(match.similarity * 100).toFixed(1)}% / Required: ${(match.threshold * 100).toFixed(0)}%).`
@@ -824,17 +857,24 @@ const LivePhotoCapture: React.FC<{
       setLivenessDirection(null);
       const errMsg = error?.message || "Unable to capture photo.";
       setCaptureError(errMsg);
-      // In autoCapture mode, schedule a 3-second auto-retry
+      // In autoCapture mode, schedule a fast 700ms auto-retry
       if (autoCapture) {
         if (retryCooldownTimerRef.current != null) {
           window.clearTimeout(retryCooldownTimerRef.current);
         }
         retryCooldownTimerRef.current = window.setTimeout(() => {
           retryCooldownTimerRef.current = null;
-          if (cameraActive && !disabled) {
+          const video = videoRef.current;
+          if (
+            streamRef.current &&
+            !disabled &&
+            video &&
+            video.videoWidth > 0 &&
+            video.readyState >= 2
+          ) {
             void capturePhoto();
           }
-        }, 3000);
+        }, 700);
       }
     } finally {
       verificationInFlightRef.current = false;
@@ -953,13 +993,61 @@ const LivePhotoCapture: React.FC<{
       return;
     }
 
-    const delay = 0;
-    autoCaptureTimerRef.current = window.setTimeout(() => {
-      capturePhoto();
-      autoCaptureTimerRef.current = null;
-    }, delay);
+    const video = videoRef.current;
+    if (!video) return;
+
+    const triggerIfReady = () => {
+      const currentVideo = videoRef.current;
+      if (
+        !currentVideo ||
+        currentVideo.videoWidth === 0 ||
+        currentVideo.readyState < 2
+      ) {
+        return false;
+      }
+      autoCaptureTimerRef.current = window.setTimeout(() => {
+        autoCaptureTimerRef.current = null;
+        if (
+          videoRef.current &&
+          videoRef.current.videoWidth > 0 &&
+          videoRef.current.readyState >= 2
+        ) {
+          void capturePhoto();
+        }
+      }, 0);
+      return true;
+    };
+
+    if (triggerIfReady()) {
+      return () => {
+        if (autoCaptureTimerRef.current != null) {
+          window.clearTimeout(autoCaptureTimerRef.current);
+          autoCaptureTimerRef.current = null;
+        }
+      };
+    }
+
+    let pollId: number | null = null;
+    const onReady = () => {
+      if (triggerIfReady()) {
+        video.removeEventListener("loadeddata", onReady);
+        video.removeEventListener("playing", onReady);
+        if (pollId != null) {
+          window.clearInterval(pollId);
+          pollId = null;
+        }
+      }
+    };
+    video.addEventListener("loadeddata", onReady);
+    video.addEventListener("playing", onReady);
+    pollId = window.setInterval(onReady, 100);
 
     return () => {
+      video.removeEventListener("loadeddata", onReady);
+      video.removeEventListener("playing", onReady);
+      if (pollId != null) {
+        window.clearInterval(pollId);
+      }
       if (autoCaptureTimerRef.current != null) {
         window.clearTimeout(autoCaptureTimerRef.current);
         autoCaptureTimerRef.current = null;
@@ -982,6 +1070,10 @@ const LivePhotoCapture: React.FC<{
     }
     if (!faceQualityReady) {
       setCaptureError(faceQuality?.reason || "Hold steady until your face is ready.");
+      return;
+    }
+    if (!videoRef.current || videoRef.current.videoWidth === 0 || videoRef.current.readyState < 2) {
+      setCaptureError("Camera preview is not ready yet. Please hold still.");
       return;
     }
     capturePhoto();
@@ -1073,11 +1165,19 @@ const LivePhotoCapture: React.FC<{
               muted
               onLoadedMetadata={() => {
                 setCameraActive(true);
-                setCameraLoading(false);
+                if (
+                  videoRef.current &&
+                  videoRef.current.videoWidth > 0 &&
+                  videoRef.current.readyState >= 2
+                ) {
+                  setCameraLoading(false);
+                }
               }}
               onCanPlay={() => {
-                setCameraLoading(false);
                 if (videoRef.current) {
+                  if (videoRef.current.videoWidth > 0 && videoRef.current.readyState >= 2) {
+                    setCameraLoading(false);
+                  }
                   videoRef.current.play().catch(() => {});
                 }
               }}
@@ -1233,7 +1333,13 @@ const LivePhotoCapture: React.FC<{
                     retryCooldownTimerRef.current = null;
                   }
                   setCaptureError("");
-                  void capturePhoto();
+                  if (
+                    videoRef.current &&
+                    videoRef.current.videoWidth > 0 &&
+                    videoRef.current.readyState >= 2
+                  ) {
+                    void capturePhoto();
+                  }
                 }}
                 className="w-full sm:w-auto px-6 py-2.5 bg-gradient-to-r from-sky-600 to-cyan-500 hover:from-sky-500 hover:to-cyan-400 text-white font-semibold text-xs rounded-xl shadow-lg flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
               >

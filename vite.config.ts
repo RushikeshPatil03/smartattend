@@ -30,6 +30,19 @@ export default defineConfig(({ mode }) => {
           globPatterns: ["**/*.{js,css,html,ico,png,svg,json}"],
           globIgnores: ["**/models/**"],
           maximumFileSizeToCacheInBytes: 20 * 1024 * 1024, // 20 MB for face models & wasm
+          runtimeCaching: [
+            {
+              urlPattern: /\/models\/.*/i,
+              handler: "CacheFirst",
+              options: {
+                cacheName: "smartattend-ai-models-v1",
+                expiration: {
+                  maxEntries: 35,
+                  maxAgeSeconds: 30 * 24 * 60 * 60,
+                },
+              },
+            },
+          ],
         },
       }),
     ],
