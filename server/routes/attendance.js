@@ -14,7 +14,6 @@ const {
   recordManualAbsent,
   removeManualAbsent,
   isManualAbsent,
-  TOTP_BLOCK_DURATION_MS,
 } = require("../services/totpVerification");
 const { validateStudentLocation, checkSuspiciousLocationJump } = require("../services/locationValidation");
 const { verifyFaceAgainstStudent } = require("../services/faceVerification");
@@ -29,14 +28,11 @@ const stateStore = require("../services/stateStore");
 const auth = require("../middleware/auth");
 const rateLimit = require("../middleware/rateLimit");
 const env = require("../config/env");
-const { computeRobustStats, shouldFlagForReview } = require("../services/timingReview");
 
 const SCAN_GRANT_TTL_MS = env.SCAN_GRANT_TTL_MS;
 const QR_VERIFY_MAX_AGE_SECONDS = env.QR_VERIFY_MAX_AGE_SECONDS;
 const QR_MAX_TWO_STEP_GAP_SECONDS = env.QR_MAX_TWO_STEP_GAP_SECONDS;
 const QR_PRECHECK_SKEW_SECONDS = env.QR_PRECHECK_SKEW_SECONDS;
-const NEEDS_REVIEW_MIN_QR2_AGE_MS = env.NEEDS_REVIEW_MIN_QR2_AGE_MS;
-const NEEDS_REVIEW_MIN_SAMPLES = env.NEEDS_REVIEW_MIN_SAMPLES;
 const FACE_GRANT_TTL_MS = 90_000; // 90 seconds single-use grant for scanning QR after face check
 
 const sessionInflightPromises = new Map();
@@ -877,21 +873,10 @@ class AttendanceBatchWriter {
       if (items.length === 1) {
         const { payload, resolve, reject, studentId, sessionId } = items[0];
         try {
-          let { data, error } = await supabase
+          const { data, error } = await supabase
             .from("attendances")
             .upsert(payload, { onConflict: "session,student", ignoreDuplicates: true })
             .select("id, session, student, status, timestamp, enrollment_no, student_name, face_verification");
-
-          if (error && (error.code === "PGRST204" || error.code === "42703" || String(error.message || "").toLowerCase().includes("qr2_scan_timing_ms"))) {
-            const stripped = { ...payload };
-            delete stripped.qr2_scan_timing_ms;
-            const retryRes = await supabase
-              .from("attendances")
-              .upsert(stripped, { onConflict: "session,student", ignoreDuplicates: true })
-              .select("id, session, student, status, timestamp, enrollment_no, student_name, face_verification");
-            data = retryRes.data;
-            error = retryRes.error;
-          }
 
           if (error) {
             if (
@@ -955,22 +940,10 @@ class AttendanceBatchWriter {
         // Resilient fallback: parallel insert with Promise.allSettled so one bad row doesn't fail others
         const results = await Promise.allSettled(
           items.map(async (item) => {
-            let { data, error } = await supabase
+            const { data, error } = await supabase
               .from("attendances")
               .upsert(item.payload, { onConflict: "session,student", ignoreDuplicates: true })
               .select("id, session, student, status, timestamp, enrollment_no, student_name, face_verification");
-
-            // Keep existing qr2_scan_timing_ms column fallback strip logic
-            if (error && (error.code === "PGRST204" || error.code === "42703" || String(error.message || "").toLowerCase().includes("qr2_scan_timing_ms"))) {
-              const stripped = { ...item.payload };
-              delete stripped.qr2_scan_timing_ms;
-              const retryRes = await supabase
-                .from("attendances")
-                .upsert(stripped, { onConflict: "session,student", ignoreDuplicates: true })
-                .select("id, session, student, status, timestamp, enrollment_no, student_name, face_verification");
-              data = retryRes.data;
-              error = retryRes.error;
-            }
 
             return { item, data, error };
           })
@@ -1070,8 +1043,6 @@ const handleMarkAttendance = async (req, res) => {
     faceMatch,
     faceMetrics,
     faceEmbedding,
-    secondQrScannedAtMs,   // optional: client's clock (ms) at moment of QR-2 decode
-    qr2GenToScanMs,        // NEW: ms from QR-2 generation (ts in payload) → student decode
   } = req.body || {};
 
   if (!scanGrantToken || !firstQrToken || !secondQrToken) {
@@ -1300,30 +1271,6 @@ const handleMarkAttendance = async (req, res) => {
       });
     }
 
-    // --- QR-2 TIMING MEASUREMENT (informational only, never blocks attendance) ---
-    //
-    // Priority 1 (MOST ACCURATE): qr2GenToScanMs — client-computed gap between
-    //   the ts timestamp baked into the QR-2 payload (exact ms of QR generation on
-    //   faculty device) and Date.now() at the moment the student's camera decoded it.
-    //   This is device/network-independent: it purely measures physical scanning speed.
-    //
-    // Priority 2 (FALLBACK): secondQrScannedAtMs — client's clock at QR-2 decode minus
-    //   the JWT iat (server-signed issue time). Less accurate because JWT iat is in seconds.
-    let qr2ScanTimingMs = null;
-
-    const clientGenToScan = typeof qr2GenToScanMs === "number" && qr2GenToScanMs > 0 ? qr2GenToScanMs : null;
-    if (clientGenToScan !== null && clientGenToScan > 0 && clientGenToScan <= 30000) {
-      // Direct measurement: QR-2 generation → student decode (positive sanity window)
-      qr2ScanTimingMs = Math.round(clientGenToScan);
-    } else if (typeof secondQrScannedAtMs === "number" && secondQrScannedAtMs > 0) {
-      const qr2IssuedAtMs = secondIat * 1000; // convert signed iat (sec) → ms
-      const estimatedAgeMs = secondQrScannedAtMs - qr2IssuedAtMs;
-      // Only store if the value is plausible: between 50ms and 60s (avoids clock-skew 0s)
-      if (estimatedAgeMs >= 50 && estimatedAgeMs <= 60000) {
-        qr2ScanTimingMs = Math.round(estimatedAgeMs);
-      }
-    }
-
     // --- ATOMIC DATABASE INSERTION (FAST-PATH RPC WITH BATCH WRITER FALLBACK) ---
     let attendance = null;
     let alreadyMarked = false;
@@ -1341,7 +1288,6 @@ const handleMarkAttendance = async (req, res) => {
           distanceMeters: locationCheck.distanceMeters != null ? Math.round(locationCheck.distanceMeters) : null,
         } : null,
         faceVerification: faceVerificationResult,
-        qr2ScanTimingMs,
       });
 
       if (rpcResult) {
@@ -1386,7 +1332,6 @@ const handleMarkAttendance = async (req, res) => {
         } : null,
         device_fingerprint: normalizedFp,
         face_verification: faceVerificationResult,
-        qr2_scan_timing_ms: qr2ScanTimingMs,
       };
 
       try {
@@ -1440,10 +1385,6 @@ const handleMarkAttendance = async (req, res) => {
       timestamp: attendance.timestamp,
       status: "present",
     };
-    // Only include timing field when it's available to keep payload compact
-    if (qr2ScanTimingMs !== null) {
-      broadcastPayload.qr2ScanTimingMs = qr2ScanTimingMs;
-    }
     realtimeBroadcaster.enqueue(sessionId, broadcastPayload);
 
     return res.json({
@@ -1567,7 +1508,7 @@ router.get("/", auth(["FACULTY", "ADMIN", "STUDENT"]), async (req, res) => {
       }
 
       // Fetch all recorded attendances for this session
-      let { data: rawAttendances, error: attFetchErr } = await supabase
+      const { data: rawAttendances } = await supabase
         .from("attendances")
         .select(`
           id,
@@ -1584,45 +1525,12 @@ router.get("/", auth(["FACULTY", "ADMIN", "STUDENT"]), async (req, res) => {
           semester,
           section,
           year,
-          qr2_scan_timing_ms,
           profile:students(id, name, enrollment_no, email, profile_photo_url)
         `)
         .eq("session", String(sessionId))
         .order("timestamp", { ascending: false });
 
-      if (attFetchErr && (attFetchErr.code === "PGRST204" || attFetchErr.code === "42703" || String(attFetchErr.message || "").toLowerCase().includes("qr2_scan_timing_ms"))) {
-        const retryRes = await supabase
-          .from("attendances")
-          .select(`
-            id,
-            student,
-            timestamp,
-            status,
-            device_fingerprint,
-            face_verification,
-            location,
-            enrollment_no,
-            student_name,
-            student_email,
-            department_code,
-            semester,
-            section,
-            year,
-            profile:students(id, name, enrollment_no, email, profile_photo_url)
-          `)
-          .eq("session", String(sessionId))
-          .order("timestamp", { ascending: false });
-        rawAttendances = retryRes.data;
-      }
-
       const rawList = rawAttendances || [];
-
-      // Compute robust session timing stats for the "Needs Review" feature.
-      // Only use non-null timing values from present students.
-      const sessionTimingValues = rawList
-        .filter((a) => a.status === "present" && typeof a.qr2_scan_timing_ms === "number" && a.qr2_scan_timing_ms > 0)
-        .map((a) => a.qr2_scan_timing_ms);
-      const timingStats = computeRobustStats(sessionTimingValues);
 
       const presentStudentIds = new Set();
       const presentEnrollmentNos = new Set();
@@ -1635,14 +1543,6 @@ router.get("/", auth(["FACULTY", "ADMIN", "STUDENT"]), async (req, res) => {
           if (effectiveStudentId) presentStudentIds.add(String(effectiveStudentId));
           if (effectiveEnrollmentNo) presentEnrollmentNos.add(String(effectiveEnrollmentNo).trim().toUpperCase());
         }
-
-        // Compute review flag: only present students with valid timing can be flagged
-        const attQr2Timing = typeof att.qr2_scan_timing_ms === "number" && att.qr2_scan_timing_ms > 0
-          ? att.qr2_scan_timing_ms
-          : null;
-        const needsReview = att.status === "present" && attQr2Timing !== null
-          ? shouldFlagForReview(attQr2Timing, timingStats, NEEDS_REVIEW_MIN_QR2_AGE_MS, NEEDS_REVIEW_MIN_SAMPLES)
-          : false;
 
         return {
           id: att.id,
@@ -1664,10 +1564,6 @@ router.get("/", auth(["FACULTY", "ADMIN", "STUDENT"]), async (req, res) => {
           deviceFingerprint: att.device_fingerprint,
           faceVerification: att.face_verification,
           location: att.location,
-          // Timing fields (only populated when data is available)
-          ...(attQr2Timing !== null ? { qr2ScanTimingMs: attQr2Timing } : {}),
-          ...(needsReview ? { needsReview: true } : {}),
-          ...(timingStats.count >= NEEDS_REVIEW_MIN_SAMPLES ? { sessionMedianQr2Ms: timingStats.median } : {}),
         };
       });
 
@@ -2425,8 +2321,6 @@ async function handleTotpAttendanceSubmission(req, res) {
     faceMatch,
     faceMetrics,
     faceEmbedding,
-    secondQrScannedAtMs,
-    qr2GenToScanMs,
   } = req.body || {};
 
   const rawSessionId =
@@ -2674,56 +2568,6 @@ async function handleTotpAttendanceSubmission(req, res) {
       });
     }
 
-    // --- QR-2 TIMING MEASUREMENT (informational only, never blocks attendance) ---
-    let qr2ScanTimingMs = null;
-
-    // Priority 1 (MOST ACCURATE): direct generation-to-scan ms computed on student client
-    let clientGenToScan = typeof qr2GenToScanMs === "number" && qr2GenToScanMs > 0 ? qr2GenToScanMs : null;
-
-    // Priority 2: local inter-scan gap from sequence if available (immune to cross-device clock skew)
-    if (clientGenToScan === null && Array.isArray(sequence) && sequence.length >= 2) {
-      if (typeof sequence[1].scannedAt === "number" && typeof sequence[0].scannedAt === "number" && sequence[1].scannedAt > sequence[0].scannedAt) {
-        clientGenToScan = sequence[1].scannedAt - sequence[0].scannedAt;
-      }
-    }
-
-    if (clientGenToScan !== null && clientGenToScan > 0 && clientGenToScan <= 30000) {
-      qr2ScanTimingMs = Math.round(clientGenToScan);
-    } else {
-      const secondBlockIndex =
-        totpValidation.secondBlockIndex ??
-        (Array.isArray(sequence) && sequence[1] && typeof sequence[1].index === "number" ? sequence[1].index : null) ??
-        totpValidation.blockIndex;
-
-      if (typeof secondBlockIndex === "number") {
-        const qr2IssuedAtMs = secondBlockIndex * TOTP_BLOCK_DURATION_MS;
-        let clientScanMs = null;
-        if (typeof secondQrScannedAtMs === "number" && secondQrScannedAtMs > 0) {
-          clientScanMs = secondQrScannedAtMs;
-        } else if (Array.isArray(sequence) && sequence[1] && typeof sequence[1].scannedAt === "number" && sequence[1].scannedAt > 0) {
-          clientScanMs = sequence[1].scannedAt;
-        }
-
-        if (typeof clientScanMs === "number") {
-          const estimatedAgeMs = clientScanMs - qr2IssuedAtMs;
-          if (estimatedAgeMs >= 50 && estimatedAgeMs <= 60000) {
-            qr2ScanTimingMs = Math.round(estimatedAgeMs);
-          } else {
-            // If slight client clock skew or drift, check server-received time fallback
-            const serverAgeMs = Date.now() - qr2IssuedAtMs;
-            if (serverAgeMs >= 50 && serverAgeMs <= 60000) {
-              qr2ScanTimingMs = Math.round(serverAgeMs);
-            }
-          }
-        } else {
-          const serverAgeMs = Date.now() - qr2IssuedAtMs;
-          if (serverAgeMs >= 50 && serverAgeMs <= 60000) {
-            qr2ScanTimingMs = Math.round(serverAgeMs);
-          }
-        }
-      }
-    }
-
     // --- ATOMIC DATABASE INSERTION (FAST-PATH RPC WITH BATCH WRITER FALLBACK) ---
     let attendance = null;
     let alreadyMarked = false;
@@ -2741,7 +2585,6 @@ async function handleTotpAttendanceSubmission(req, res) {
           distanceMeters: locationCheck.distanceMeters != null ? Math.round(locationCheck.distanceMeters) : null,
         } : null,
         faceVerification: faceVerificationResult,
-        qr2ScanTimingMs,
       });
 
       if (rpcResult) {
@@ -2789,7 +2632,6 @@ async function handleTotpAttendanceSubmission(req, res) {
           : null,
         device_fingerprint: normalizedFp,
         face_verification: faceVerificationResult,
-        qr2_scan_timing_ms: qr2ScanTimingMs,
       };
 
       try {
@@ -2876,7 +2718,6 @@ async function handleTotpAttendanceSubmission(req, res) {
       timestamp: attendance.timestamp,
       status: "present",
       method: "QR_TOTP",
-      ...(qr2ScanTimingMs !== null ? { qr2ScanTimingMs } : {}),
     };
 
     realtimeBroadcaster.enqueue(sessionId, attendanceBroadcastPayload);
@@ -2887,7 +2728,6 @@ async function handleTotpAttendanceSubmission(req, res) {
       _id: attendance.id,
       status: "present",
       markedAt: attendance.timestamp,
-      qr2ScanTimingMs,
       session: {
         id: session.id,
         _id: session.id,
@@ -2936,7 +2776,7 @@ router.get("/session/:id/attendees", auth(["FACULTY", "ADMIN"]), async (req, res
       return res.status(403).json({ ok: false, error: "Forbidden" });
     }
 
-    let { data: rawAttendances, error: attFetchErr } = await supabase
+    const { data: rawAttendances } = await supabase
       .from("attendances")
       .select(`
         id,
@@ -2945,28 +2785,10 @@ router.get("/session/:id/attendees", auth(["FACULTY", "ADMIN"]), async (req, res
         device_fingerprint,
         face_verification,
         location,
-        qr2_scan_timing_ms,
         student:students(id, name, enrollment_no, email, profile_photo_url)
       `)
       .eq("session", sessionId)
       .order("timestamp", { ascending: false });
-
-    if (attFetchErr && (attFetchErr.code === "PGRST204" || attFetchErr.code === "42703" || String(attFetchErr.message || "").toLowerCase().includes("qr2_scan_timing_ms"))) {
-      const fallbackRes = await supabase
-        .from("attendances")
-        .select(`
-          id,
-          timestamp,
-          status,
-          device_fingerprint,
-          face_verification,
-          location,
-          student:students(id, name, enrollment_no, email, profile_photo_url)
-        `)
-        .eq("session", sessionId)
-        .order("timestamp", { ascending: false });
-      rawAttendances = fallbackRes.data;
-    }
 
     const attendees = (rawAttendances || []).map((att) => ({
       id: att.id,
@@ -2982,7 +2804,6 @@ router.get("/session/:id/attendees", auth(["FACULTY", "ADMIN"]), async (req, res
       deviceFingerprint: att.device_fingerprint || "",
       faceVerification: att.face_verification || null,
       location: att.location || null,
-      qr2ScanTimingMs: typeof att.qr2_scan_timing_ms === "number" && att.qr2_scan_timing_ms > 0 ? att.qr2_scan_timing_ms : null,
     }));
 
     // Check immutable roster snapshot first

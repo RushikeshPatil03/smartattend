@@ -97,7 +97,6 @@ async function callAtomicAttendanceRpc({
   deviceFingerprint,
   location = null,
   faceVerification = null,
-  qr2ScanTimingMs = null,
 }) {
   const sql = `
     SELECT mark_student_attendance_atomic(
@@ -115,7 +114,7 @@ async function callAtomicAttendanceRpc({
     deviceFingerprint || "",
     location ? JSON.stringify(location) : null,
     faceVerification ? JSON.stringify(faceVerification) : null,
-    qr2ScanTimingMs != null ? Number(qr2ScanTimingMs) : null,
+    null,
   ];
 
   const res = await query(sql, params, { timeoutMs: 5000 });

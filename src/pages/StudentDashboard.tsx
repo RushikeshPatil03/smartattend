@@ -59,12 +59,12 @@ const MAX_DYNAMIC_SEQUENCE_GAP_SECONDS = Math.max(
 const FACE_VERIFICATION_WINDOW_MS = 15000;
 type ScannerResult =
   | string
-  | { first: string; second: string; secondScannedAt?: number }
-  | { sequence: RotatingQrPayload[]; secondScannedAt?: number; qr2GenToScanMs?: number | null }
+  | { first: string; second: string }
+  | { sequence: RotatingQrPayload[] }
   | null;
 type DynamicPairScanResult =
-  | { kind: "legacy"; first: string; second: string; secondScannedAt?: number }
-  | { kind: "totp"; sequence: RotatingQrPayload[]; secondScannedAt?: number; qr2GenToScanMs?: number | null };
+  | { kind: "legacy"; first: string; second: string }
+  | { kind: "totp"; sequence: RotatingQrPayload[] };
 type DynamicQrPayload = {
   type?: string;
   sessionId?: string;
@@ -1517,15 +1517,12 @@ const StudentDashboard: React.FC = () => {
             resolve({
               kind: "totp",
               sequence: (v as any).sequence,
-              secondScannedAt: (v as any).secondScannedAt || Date.now(),
-              qr2GenToScanMs: (v as any).qr2GenToScanMs ?? null,
             });
           } else {
             resolve({
               kind: "legacy",
               first: (v as any).first,
               second: (v as any).second,
-              secondScannedAt: (v as any).secondScannedAt || Date.now(),
             });
           }
         } else {
@@ -1749,14 +1746,11 @@ const StudentDashboard: React.FC = () => {
       const submitPromise = (async () => {
         if (pendingQrPairRef.current?.kind === "totp") {
           const seq = pendingQrPairRef.current.sequence;
-          const secondScannedAtMs = pendingQrPairRef.current.secondScannedAt || Date.now();
           const targetSessionId = seq?.[0]?.classId || (seq?.[0] as any)?.sessionId;
           return await apiClient.post("/api/attendance/submit", {
             sessionId: targetSessionId,
             sequence: seq,
             fingerprint,
-            secondQrScannedAtMs: secondScannedAtMs,
-            qr2GenToScanMs: pendingQrPairRef.current.qr2GenToScanMs ?? null,
             lat: coords.lat,
             lng: coords.lng,
             accuracy: coords.accuracy,
@@ -1778,8 +1772,7 @@ const StudentDashboard: React.FC = () => {
             null,
             coords.accuracy,
             facePayload?.faceVerification || null,
-            faceGrantToken,
-            pendingQrPairRef.current.secondScannedAt || Date.now()
+            faceGrantToken
           );
         }
       })();
@@ -2172,24 +2165,9 @@ const StudentDashboard: React.FC = () => {
                 if (status === "ready") {
                   const blocks = sequentialQrBufferRef.current.getBlocks();
                   const sequence = blocks.map((b) => b.payload);
-                  const secondScannedAt = blocks[1]?.scannedAt || Date.now();
-                  // Compute generation-to-scan delay for QR-2:
-                  // 1. Inter-scan gap on the same device (zero clock drift, zero network delay):
-                  const scanGapMs = (blocks.length >= 2 && blocks[0]?.scannedAt && blocks[1]?.scannedAt)
-                    ? Math.max(80, Math.round(blocks[1].scannedAt - blocks[0].scannedAt))
-                    : null;
-
-                  // 2. Cross-device generation timestamp:
-                  const qr2Ts = blocks[1]?.payload?.ts;
-                  const rawGenDiff = (qr2Ts && qr2Ts > 0) ? (secondScannedAt - qr2Ts) : null;
-
-                  // If cross-device clock skew makes rawGenDiff <= 50ms, use the rock-solid local scanGapMs
-                  const qr2GenToScanMs = (rawGenDiff !== null && rawGenDiff >= 50 && rawGenDiff <= 5000)
-                    ? Math.round(rawGenDiff)
-                    : scanGapMs;
 
                   setQrScanStep(3);
-                  closeScanner({ sequence, secondScannedAt, qr2GenToScanMs });
+                  closeScanner({ sequence });
                   return true;
                 }
                 setQrScanStep(2);

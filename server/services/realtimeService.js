@@ -55,15 +55,6 @@ function toCompactAttendanceItem(raw) {
     st: status,
   };
 
-  const timing = typeof raw.qr2ScanTimingMs === "number" && raw.qr2ScanTimingMs > 0
-    ? raw.qr2ScanTimingMs
-    : typeof raw.qr2Ms === "number" && raw.qr2Ms > 0
-      ? raw.qr2Ms
-      : null;
-  if (timing !== null) {
-    item.qr2Ms = Math.round(timing);
-  }
-
   return item;
 }
 
@@ -165,7 +156,6 @@ async function flushSessionBatch(sessionId) {
       enrollmentNo: it.roll,
       status: it.st || "present",
       timestamp: it.t ? new Date(it.t * 1000).toISOString() : new Date().toISOString(),
-      ...(it.qr2Ms != null ? { qr2ScanTimingMs: it.qr2Ms } : {}),
     })),
   };
   buffer.isFlushing = true;
