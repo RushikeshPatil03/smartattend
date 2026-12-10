@@ -196,6 +196,19 @@ const Login: React.FC = () => {
       // Fallback
     }
 
+    let hasSessionHint = false;
+    try {
+      hasSessionHint =
+        typeof localStorage !== "undefined" &&
+        localStorage.getItem("smartattend_has_session") === "1";
+    } catch {
+      hasSessionHint = false;
+    }
+
+    if (!hasSessionHint) {
+      return;
+    }
+
     void restoreSession().then((res) => {
       if (res?.ok && res.user) {
         checkRedirect(res.user);
@@ -281,13 +294,6 @@ const Login: React.FC = () => {
         } catch {
           // Ignore session storage issues and continue login flow.
         }
-      }
-
-      const roleUpper = String(res?.user?.role || "").toUpperCase();
-      const targetPath =
-        roleUpper === "ADMIN" ? "/admin" : roleUpper === "FACULTY" ? "/faculty" : "/student";
-      if (typeof window !== "undefined") {
-        window.location.replace(targetPath);
       }
     } catch (err: any) {
       inFlightSubmitRef.current = false;

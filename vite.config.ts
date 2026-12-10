@@ -25,12 +25,19 @@ export default defineConfig(({ mode }) => {
           clientsClaim: true,
           skipWaiting: true,
           cleanupOutdatedCaches: true,
-          navigateFallback: "/index.html",
-          navigateFallbackDenylist: [/^\/api\//, /^\/assets\//, /\.[a-zA-Z0-9]+$/],
+          navigateFallback: null,
           globPatterns: ["**/*.{js,css,html,ico,png,svg,json}"],
           globIgnores: ["**/models/**"],
           maximumFileSizeToCacheInBytes: 20 * 1024 * 1024, // 20 MB for face models & wasm
           runtimeCaching: [
+            {
+              urlPattern: ({ request }) => request.mode === "navigate",
+              handler: "NetworkFirst",
+              options: {
+                cacheName: "smartattend-pages-v1",
+                networkTimeoutSeconds: 3,
+              },
+            },
             {
               urlPattern: /\/models\/.*/i,
               handler: "CacheFirst",

@@ -127,6 +127,8 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+const SESSION_HINT_KEY = "smartattend_has_session";
+
 let inflightDepartmentsPromise: Promise<any[]> | null = null;
 let inflightSubjectsPromise: Promise<any[]> | null = null;
 let lastSubjectsFetchTimestamp = 0;
@@ -405,20 +407,24 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     return null;
   }, [updateCurrentUser]);
 
+  const fetchInitialRoleData = useCallback((user: any) => {
+    if (!user) return;
+    const role = String(user?.role || "").toUpperCase();
+    void syncUserProfile();
+
+    if (role === "ADMIN") {
+      void Promise.allSettled([fetchDepartments(true), fetchSubjects(true), fetchUsers()]);
+    } else if (role === "FACULTY") {
+      void Promise.allSettled([fetchDepartments(true), fetchSubjects(true)]);
+    } else if (role === "STUDENT") {
+      void fetchDepartments(true);
+    }
+  }, [fetchDepartments, fetchSubjects, fetchUsers, syncUserProfile]);
+
   // Sync initial role data on boot if user was restored from localStorage
   useEffect(() => {
     if (currentUser) {
-      const role = String(currentUser?.role || "").toUpperCase();
-      // On visiting the webpage when already logged in, fetch any changes made by admin
-      void syncUserProfile();
-
-      if (role === "ADMIN") {
-        void Promise.allSettled([fetchDepartments(true), fetchSubjects(true), fetchUsers()]);
-      } else if (role === "FACULTY") {
-        void Promise.allSettled([fetchDepartments(true), fetchSubjects(true)]);
-      } else if (role === "STUDENT") {
-        void fetchDepartments(true);
-      }
+      fetchInitialRoleData(currentUser);
     }
   }, []);
 
@@ -443,21 +449,25 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       try {
         if (typeof localStorage !== "undefined") {
           localStorage.setItem("smartattend_user", JSON.stringify(res.user));
+          localStorage.setItem(SESSION_HINT_KEY, "1");
         }
       } catch {
         // Fallback if storage is disabled
       }
       setCurrentUser(res.user);
-      const roleUpper = String(res.user.role || "").toUpperCase();
-      const targetPath =
-        roleUpper === "ADMIN" ? "/admin" : roleUpper === "FACULTY" ? "/faculty" : "/student";
+      fetchInitialRoleData(res.user);
 
-      // Automatic page refresh on successful login as requested
-      if (typeof window !== "undefined") {
-        window.location.replace(targetPath);
-      } else {
-        navigate(targetPath);
-      }
+      const roleUpper = String(res.user.role || "").toUpperCase();
+      const targetView =
+        roleUpper === "ADMIN"
+          ? View.ADMIN_DASHBOARD
+          : roleUpper === "FACULTY"
+            ? View.FACULTY_DASHBOARD
+            : View.STUDENT_DASHBOARD;
+      const targetPath = routeByView[targetView];
+
+      setView(targetView);
+      navigate(targetPath, { replace: true });
     }
     return res;
   };
@@ -469,6 +479,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     inflightSubjectsPromise = null;
     try {
       if (typeof localStorage !== "undefined") {
+        localStorage.removeItem(SESSION_HINT_KEY);
         localStorage.removeItem("smartattend_user");
         localStorage.removeItem("smartattend_access_token");
       }
@@ -492,23 +503,17 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       try {
         if (typeof localStorage !== "undefined") {
           localStorage.setItem("smartattend_user", JSON.stringify(res.user));
+          localStorage.setItem(SESSION_HINT_KEY, "1");
         }
       } catch {
         // Fallback
       }
       setCurrentUser(res.user);
-      void syncUserProfile();
-      const role = String(res.user.role || "").toUpperCase();
-      if (role === "ADMIN") {
-        void Promise.allSettled([fetchDepartments(true), fetchSubjects(true), fetchUsers()]);
-      } else if (role === "FACULTY") {
-        void Promise.allSettled([fetchDepartments(true), fetchSubjects(true)]);
-      } else if (role === "STUDENT") {
-        void fetchDepartments(true);
-      }
+      fetchInitialRoleData(res.user);
     } else if (res?.status === 401) {
       try {
         if (typeof localStorage !== "undefined") {
+          localStorage.removeItem(SESSION_HINT_KEY);
           localStorage.removeItem("smartattend_user");
           localStorage.removeItem("smartattend_access_token");
         }
@@ -518,7 +523,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       setCurrentUser(null);
     }
     return res;
-  }, [fetchDepartments, fetchSubjects, fetchUsers, syncUserProfile]);
+  }, [fetchInitialRoleData]);
 
   // ---------------- ADMIN ----------------
   const generateRegistrationLink = async (
